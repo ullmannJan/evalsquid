@@ -4,13 +4,13 @@ Module that contains all kind of useful functions for the use with goldexi
 import numpy as np
 from pathlib import Path
 import re
-from .constants import * 
 import matplotlib.pyplot as plt
 from math import ceil
-from re import search
+from scipy.signal import savgol_filter, find_peaks
+
+from .constants import PHI_0
 from .strings import print_unit, num_2_si_factor, print_name_value_unit, tex_
 from .plotting import plot_env
-from scipy.signal import savgol_filter, find_peaks
 
 def load_dat_file(file_path, lastrow_zeros=False, **kwargs):
     """
@@ -123,7 +123,7 @@ def load_IcH(file_path,
     if extra_stats:
         with open(Path(file_path).with_suffix('.ini')) as file:
             content = file.read()
-            voltage_crit = float(search(r'Ic\(H\)Criterion=[-+]?([0-9]*[.])?[0-9]+([eE][-+]?\d+)?', content).group()[15:])
+            voltage_crit = float(re.search(r'Ic\(H\)Criterion=[-+]?([0-9]*[.])?[0-9]+([eE][-+]?\d+)?', content).group()[15:])
 
             stats = dict(voltage_criterion=voltage_crit)
         return I_coils, I_crits, stats

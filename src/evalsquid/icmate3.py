@@ -6,15 +6,15 @@ Module that contains most of the functionality of IcMate Plotting
 #imports
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.colors import ListedColormap
 from pathlib import Path
 script_dir = Path(__file__).parent.resolve()
 import re
-from .strings import print_unit, print_name_value_unit, tex_
-from .plotting import plot_env
 import warnings
 import vispy.plot as vp
 from vispy import color
+
+from .strings import print_unit, print_name_value_unit, tex_
+from .plotting import plot_env
 
 def plot_V_phi(data_dir=Path(r"C:\Users\ullmann\Desktop\output\I_1=-0.017464"), 
                plot_sweep = '+',
