@@ -1,0 +1,108 @@
+"""
+Module that contains wrapper for matplotlib for personal use
+
+Methods
+-------
+plot_env(show, close, tight_layour, save_loc)
+    enables easy use of plotting
+rotate_legend_entries(ax, n=1):
+    rotates order of legend entries
+shift_legend_entries(legend, x_shift, y_shift)
+    shift legend entries in legend
+change_legend_entry(legend, text, index=0)
+    change the label of a legend entry
+"""
+
+import matplotlib.pyplot as plt
+
+def plot_env(show=False, 
+             close=True, 
+             tight_layout=False, 
+             save_loc=None, 
+             ax=None, 
+             transform_axis=None):
+    """
+    a short wrapper to make it easier to plot special things often used
+    and still keeping customizability
+
+    Parameters
+    ----------
+    show: bool
+        whether to show the figure at the beginning
+    close: bool
+        whether to close the figure at the and
+    tight_layout: bool
+        whether to use plt.tight_layout or not, can not be used together with scale_axis
+    ax: plt.axis()
+        ax that is returned by plt.subplots() to enable multiple plots
+    transform_axis: tuple (x_shift, y_shift, x_scale, y_scale)
+        Tuple that contains  x_shift, y_shift, x_scale, y_scale to transform axis
+    save_loc: str, pathlib.Path, None
+        location where to save the diagram. If None, nothing is saved
+    """
+    if tight_layout:
+        plt.tight_layout()
+    elif ax is not None and transform_axis is not None:
+        x_shift, y_shift, x_scale, y_scale = transform_axis
+        box = ax.get_position()
+        ax.set_position([box.x0+x_shift, box.y0+y_shift, box.width*x_scale, box.height*y_scale])
+    if save_loc is not None:
+        plt.savefig(save_loc)
+    if show:
+        plt.show()
+    if close:
+        plt.close()
+
+
+def rotate_legend_entries(ax, n=1):
+    """
+    rotate the entries of the legend. 
+    Simply plt.legend(*rotate_legend_entries(ax, n=2), ...)
+    
+    Parameters
+    ----------
+    ax: plt.axis()
+        ax that is returned by plt.subplots() to enable multiple plots of IcH
+    n: int
+        number of permutations
+    """
+    handles, labels = ax.get_legend_handles_labels()
+    # permuting the handles and labels lists
+    return handles[-n:]+handles[:-n], labels[-n:]+labels[:-n]
+
+
+def shift_legend_entries(legend, x_shift, y_shift):
+    """
+    horizontal and vertical shifting of the entries in the legend
+
+    INFO: This does however not apply for the calculation of the 
+    width of all entries. It is centered accordingly without this shift
+
+    Parameters
+    ----------
+    legend: plt.legend()
+        property that is returned by legend = plt.legend()
+    x_shift: double
+        horizontal shift
+    y_shift: double
+        vertical shift
+    """
+
+    for label in legend.texts:
+        label.set_position((x_shift, y_shift))
+
+def change_legend_entry(legend, text, index=0):
+    """
+    horizontal and vertical shifting of the entries in the legend
+
+    Parameters
+    ----------
+    legend: plt.legend()
+        property that is returned by legend = plt.legend()
+        or ax.get_legend()
+    text: str
+        new label
+    index: int
+        index of change
+    """
+    legend.texts[index].set_text(text)
