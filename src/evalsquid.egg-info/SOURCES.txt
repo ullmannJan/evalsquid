@@ -1,8 +1,0 @@
-LICENSE
-README.md
-pyproject.toml
-src/evalsquid/__init__.py
-src/evalsquid.egg-info/PKG-INFO
-src/evalsquid.egg-info/SOURCES.txt
-src/evalsquid.egg-info/dependency_links.txt
-src/evalsquid.egg-info/top_level.txt
