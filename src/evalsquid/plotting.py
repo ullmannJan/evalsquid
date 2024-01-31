@@ -14,6 +14,7 @@ change_legend_entry(legend, text, index=0)
 """
 
 import matplotlib.pyplot as plt
+from pathlib import Path
 
 def plot_env(show=False, 
              close=True, 
@@ -106,3 +107,32 @@ def change_legend_entry(legend, text, index=0):
         index of change
     """
     legend.texts[index].set_text(text)
+    
+def images_to_video(data_dir: Path, save_path, fps=10):
+    """
+    creates a video from pictures in a directory
+
+    Parameters
+    ----------
+    data_dir: str, pathlib.Path
+        directory where the pictures are stored
+    save_path: str, pathlib.Path
+        path where to save the video
+    fps: int
+        frames per second
+    """
+    import cv2
+    import os
+    
+    images = [img for img in os.listdir(data_dir) if img.endswith(".png")]
+    frame = cv2.imread(os.path.join(data_dir, images[0]))
+    height, width, _ = frame.shape
+
+    video = cv2.VideoWriter(save_path, 0, fps, (width,height))
+
+    for image in images:
+        video.write(cv2.imread(os.path.join(data_dir, image)))
+
+    cv2.destroyAllWindows()
+    video.release()
+    # os.replace(video_name, save_path)
