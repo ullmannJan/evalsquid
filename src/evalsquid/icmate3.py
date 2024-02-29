@@ -13,7 +13,7 @@ import warnings
 import vispy.plot as vp
 from vispy import color
 
-from .strings import print_unit, print_name_value_unit, tex_
+from .strings import print_unit, print_name_value_unit, tex_, num_2_si_factor
 from .plotting import plot_env
 
 def plot_V_phi(data_dir=Path(r"C:\Users\ullmann\Desktop\output\I_1=-0.017464"), 
@@ -209,11 +209,12 @@ def format_IcMatrix(file_path,
         I_terms = I_terms[min_coil_idx:max_coil_idx, min_term_idx:max_term_idx]
         I_crits = I_crits[min_coil_idx:max_coil_idx, min_term_idx:max_term_idx]
 
-    return I_coils, I_terms, I_crits
+    return I_coils*1e-6, I_terms*1e-6, I_crits*1e-6
 
 def load_PhiMax(filepath, 
                 I_0=None, 
                 mod_width=None,
+                manual=None,
                 interv_i_term=None,
                 **load_kwargs):
     """
@@ -233,11 +234,17 @@ def load_PhiMax(filepath,
         in Ampere
     interv_i_term: None, tuple(num,num)
         interval of i_term used for loading the phimax curve
+    
+    Returns
+    -------
+    np.array
+        (4-8)xN array with Phimax_status, I_coil, I_term, I_crit in SI units
     """
     data = np.genfromtxt(filepath, **load_kwargs)
     attributes = np.zeros(len(data))
-    attributes = np.where(np.logical_and(data[:,3] == 1, data[:,4] == 0), 1, attributes)
-    attributes = np.where(np.logical_and(data[:,3] == 0, data[:,4] == 1), 2, attributes)
+    if data.shape[1] > 3:
+        attributes = np.where(np.logical_and(data[:,3] == 1, data[:,4] == 0), 1, attributes)
+        attributes = np.where(np.logical_and(data[:,3] == 0, data[:,4] == 1), 2, attributes)
     data = np.hstack((attributes[:, np.newaxis], data))
 
     if interv_i_term is None:
@@ -250,18 +257,27 @@ def load_PhiMax(filepath,
     output = data[min_term_idx:max_term_idx,:]
     
     # normalize if given
+    output[:,1:4] *= 1e-6
+    
     if mod_width is not None:
-        output[:,1] = output[:,1]/mod_width/1e6
+        output[:,1] = output[:,1]/mod_width
     if I_0 is not None:
-        output[:,2:4] = output[:,2:4]/I_0/1e6
+        output[:,2:4] = output[:,2:4]/I_0
+        
+    if manual is not None:
+        output[:,0] = np.zeros_like(output[:,0])
+        bottom, demarcation, top = manual
+        output[bottom:demarcation,0] = 1
+        output[demarcation:top,0] = 2    
+    
     return output.T
 
-def plot_IcMatrix(I_coil, I_term, I_crit, maxima=None, 
-                  label=r"$\Phi^\mathrm{max}$",
+def plot_IcMatrix(I_coil, I_term, I_crit, 
                   coil_factor=1,
                   second_coil_factor=None,
                   term_factor=1,
                   crit_factor=1,
+                  units = (1,1,1),
                   ax=None,
                   rotatable=None,
                   colorbar=True,
@@ -282,8 +298,6 @@ def plot_IcMatrix(I_coil, I_term, I_crit, maxima=None,
         I_term as created from format_IcMatrix()
     I_crit: np.array
         I_crit as created from format_IcMatrix()
-    maxima: str
-        option to use which maxima finding algorithm
     coil_factor: double
         calculate B-field from coil current
     second_coil_factor: None/float
@@ -326,7 +340,7 @@ def plot_IcMatrix(I_coil, I_term, I_crit, maxima=None,
 
     match rotatable:
         case "matplotlib":
-            heatmap = ax.plot_surface(I_coil*1e-3*coil_factor, I_term*term_factor, I_crit*crit_factor,
+            heatmap = ax.plot_surface(I_coil*coil_factor/units[0], I_term*term_factor/units[1], I_crit*crit_factor/units[2],
                                     cmap=cmap, rcount=len(I_coil), ccount=len(I_term), **plot_params)
             ax.view_init(20, 115, 0)
         case "vispy":
@@ -336,52 +350,45 @@ def plot_IcMatrix(I_coil, I_term, I_crit, maxima=None,
             c = color.get_colormap("jet").map(cnorm)
             c.reshape(I_coil.shape + (-1,))
 
-            surface = vp_fig[0, 0].surface(zdata=I_crit, 
-                                           x=I_coil*1e-3, 
-                                           y=I_term, 
-                                           shading='flat') # shading='smooth' or None
+            surface = vp_fig[0, 0].surface(zdata=I_crit*crit_factor/units[2],
+                                        #    x=I_coil*coil_factor/units[0], 
+                                        #    y=I_term*term_factor/units[1], 
+                                           shading=None) # shading='smooth' or None
                         
             surface.mesh_data.set_vertex_colors(c) # but explicitly setting vertex colors does work?
-            surface.shading_filter.shininess = 5
+            # surface.shading_filter.shininess = 5
             # surface.shading_filter.diffuse_coefficient = 0.8
             # surface.shading_filter.specular_coefficient = 0.2
-            surface.shading_filter.light_dir = [0,0,-1]
+            # surface.shading_filter.light_dir = [0,0,-1]
 
             vp_fig.show(run=True)
         case _:
-            heatmap = ax.pcolormesh(I_coil*1e-3*coil_factor, I_term*term_factor, I_crit*crit_factor,
+            heatmap = ax.pcolormesh(I_coil*coil_factor/units[0], I_term*term_factor/units[1], I_crit*crit_factor/units[2],
                     # vmin=vmin,
                     # vmax=vmax, 
                     cmap=cmap, shading=shading, **plot_params)
-    #plot maxima
-    if maxima is not None and rotatable != 'vispy':
-        plot_IcMatrix_maxima(I_coil, I_term, I_crit, ax=ax, rotatable=rotatable, 
-                             coil_factor=coil_factor, 
-                             term_factor=term_factor, 
-                             crit_factor=crit_factor,
-                             label=label,
-                              max_algorithm=maxima)
+            
     #colorbar and title only if it is not displayed in vispy
     if rotatable != 'vispy' and colorbar:
         cbar = plt.colorbar(heatmap)
         if crit_factor == 1:
-            cbar.set_label(r"$I_{\text{crit}}$ " + print_unit(r"\micro\ampere"))
+            cbar.set_label(r"$I_{\text{crit}}$ " + print_unit(num_2_si_factor(units[2])+r"\ampere"))
         else:
             cbar.set_label(r"$i_{\text{crit}}$")
 
     if coil_factor == 1:
-        plt.xlabel(r"$I_{\text{coil}}$ " + print_unit(r"\milli \ampere"))
+        plt.xlabel(r"$I_{\text{coil}}$ " + print_unit(num_2_si_factor(units[0])+r"\ampere"))
     else:
-        plt.xlabel(r"$B$ " + print_unit(r"\milli \tesla"))
+        plt.xlabel(r"$B$ " + print_unit(num_2_si_factor(units[0])+r"\tesla"))
     if second_coil_factor is not None:
-        f = lambda x: x/coil_factor*second_coil_factor
-        g = lambda x: x/coil_factor/second_coil_factor
+        f = lambda x: x/coil_factor*second_coil_factor/units[0]
+        g = lambda x: x/coil_factor/second_coil_factor/units[0]
         ax2 = ax.secondary_xaxis("top", functions=(f,g), zorder=1)
         ax2.set_xlabel(print_name_value_unit("\phi", "a"), va='bottom')
         ax.tick_params(top=False, which='both')
         ax2.tick_params(axis="x", direction='in', which='both')
     if term_factor == 1:
-        plt.ylabel(r"$I_{\text{term}}$ " + print_unit(r"\micro\ampere"))
+        plt.ylabel(r"$I_{\text{term}}$ " + print_unit(num_2_si_factor(units[1])+r"\ampere"))
     else:
         plt.ylabel(r"$i_{\text{term}}$")
 
@@ -393,28 +400,26 @@ def plot_IcMatrix(I_coil, I_term, I_crit, maxima=None,
         transform_axis=transform_axis)
     return ax
 
-def plot_IcMatrix_maxima(I_coil, I_term, I_crit, 
+def plot_IcMatrix_maxima(phi_max_data,
                          ax=None,
                          figsize=(6,5),
                          rotatable=False,
-                         max_algorithm=None,
                          coil_factor=1,
                          term_factor=1,
                          crit_factor=1,
-                         s=4, c="white", color_non_valid="grey",
-                         marker=".", label="$\Phi^\mathrm{max}$",
+                         units=(1,1,1),
+                         label="$\Phi^\mathrm{max}$",
+                         colors = ["dimgray", "darkgray", "white"],
+                         show=False, close=True, tight_layout=False, save_loc=None,
+                         transform_axis=(0, 0, 1, 1),
                          **scatter_kwargs):
     """
     plot maxima in IcMatrix
     
     Parameters
     ----------
-    I_coil: np.array
-        I_coil as created from format_IcMatrix()
-    I_term: np.array
-        I_term as created from format_IcMatrix()
-    I_crit: np.array
-        I_crit as created from format_IcMatrix()
+    phi_max_data: np.array
+        phi_max_data from get_IcMatrix_maxima
     ax: plt.axis
         axis in which the phimax is plotted
     rotatable: bool
@@ -431,104 +436,38 @@ def plot_IcMatrix_maxima(I_coil, I_term, I_crit,
         label of the curve
     **scatter_kwargs: dict
         arguments for plt.scatter"""
+        
+    # set defaults for scatter_kwargs
+    scatter_kwargs_defaults = dict(s=4, 
+                                   marker=".")
+    scatter_kwargs = scatter_kwargs_defaults | scatter_kwargs    
     
     if ax is None:
         if rotatable:
             _, ax = plt.subplots(figsize=figsize, subplot_kw={"projection": "3d"})
         else:
             _, ax = plt.subplots(figsize=figsize)
-    match max_algorithm:
-        case "simple":
-            # just get the maximum value per I-term
-            max_ind = np.argmax(I_crit, axis=0)
-        case ('cut_edges', float()):
-            # create a fairly wide tunnel around the Phi_max curve
-            _, percentage = max_algorithm
-            # find some starting point in the middle
-            n_i_coil, _ = I_crit.shape
-            cut = int(n_i_coil*percentage)
-            max_ind = np.argmax(I_crit[cut:n_i_coil-cut,:], axis=0)+cut
-        case _:
-            raise Exception("This algorithm to find maxima in IcMatrix does not exist") 
-
-
-    coil_max = np.diag(I_coil[max_ind,:])
-    term_max = np.diag(I_term[max_ind,:])
-    crit_max = np.diag(I_crit[max_ind,:])
-    if rotatable:
-        ax.scatter(coil_max*1e-3*coil_factor, term_max*term_factor, crit_max*crit_factor, s=s, c=c, marker=marker, label=label, **scatter_kwargs)
-    else:
-        ax.scatter(coil_max*1e-3*coil_factor, term_max*term_factor, s=s, c=c, marker=marker, label=label, **scatter_kwargs)
-
-def plot_PhiMax(data, ax=None, figsize=(6,5), 
-                coil_factor=1,
-                term_factor=1,
-                crit_factor=1,
-                rotatable=False,
-                manual=None,
-                labels = ["","",r"$\Phi^\mathrm{max}$"],
-                colors = ["dimgray", "darkgray", "white"],
-                show=False, close=True, tight_layout=False, save_loc=None,
-                transform_axis=(0, 0, 1, 1), **scatter_kwargs):
-    """
-    data: 
-        data from load_PhiMax
-    coil_factor: double
-        calculate B-field from coil current
-    term_factor: double
-        normalization of I_term
-    crit_factor: double
-        normalization of I_crit
-    rotatable:
-        make it 3D
-    manual: None/Tuple(num, num, num)
-        indices of the edges and demarcation line in phimax
-    labels: list(str)
-        labels of lines
-    colors: list(str)
-        colors used for the 3 regions
-    show: bool
-        whether to show the figure at the beginning
-    close: bool
-        whether to close the figure at the and
-    tight_layout: bool
-        whether to use plt.tight_layout or not, can not be used together with scale_axis
-    save_loc: str, pathlib.Path, None
-        location where to save the diagram. If None, nothing is saved
-    transform_axis: tuple (x_shift, y_shift, x_scale, y_scale)
-        Tuple that contains  x_shift, y_shift, x_scale, y_scale to transform axis"""
-    if ax is None:
-        if rotatable:
-            _, ax = plt.subplots(figsize=figsize, subplot_kw={"projection": "3d"})
-        else:
-            _, ax = plt.subplots(figsize=figsize)
-
-
-    if manual is None:
-        types = data[0]
-    else:
-        types = np.zeros_like(data[0])
-        bottom, demarcation, top = manual
-        types[bottom:demarcation] = 1
-        types[demarcation:top] = 2
+            
+    types, coil_max, term_max, crit_max = phi_max_data[:4]
     
     if rotatable:
         for i, t in enumerate(np.unique(types)):
             ix = np.where(types == t)
-            ax.scatter(data[1][ix]*coil_factor, data[2][ix]*term_factor, data[3][ix]*crit_factor,
+            ax.scatter(coil_max[ix]*coil_factor/units[0], 
+                       term_max[ix]*term_factor/units[1], 
+                       crit_max[ix]*crit_factor/units[2],
                        color=colors[i], 
-                       label=labels[i], 
+                       label=label, 
                        **scatter_kwargs)
     else:
         for i, t in enumerate(np.unique(types)):
             ix = np.where(types == t)
-            ax.scatter(data[1][ix]*coil_factor, data[2][ix]*term_factor, 
+            ax.scatter(coil_max[ix]*coil_factor/units[0], 
+                       term_max[ix]*term_factor/units[1], 
                        color=colors[i],
-                       label=labels[i], 
+                       label=label, 
                        **scatter_kwargs)
-    # ax.set_xlabel("$\Phi_a / \Phi_0$")
-    # ax.set_ylabel("$i_\mathrm{term}$")
-
+            
     plot_env(show=show, 
         close=close, 
         tight_layout=tight_layout, 
@@ -536,7 +475,46 @@ def plot_PhiMax(data, ax=None, figsize=(6,5),
         ax=ax, 
         transform_axis=transform_axis)
     
-    return ax    
+    return ax   
+    
+    
+def get_IcMatrix_maxima(I_coil, I_term, I_crit, 
+                        max_algorithm=None, 
+                        manual=None):
+    
+    match max_algorithm:
+        case "simple":
+            # just get the maximum value per I-term
+            max_ind = np.argmax(I_crit, axis=0)
+            types = np.zeros_like(max_ind)
+        case ('cut_coil', float(), float()):
+            # create a fairly wide tunnel around the Phi_max curve
+            _, percentage_left, percentage_right = max_algorithm
+            # find some starting point in the middle
+            n_i_coil, _ = I_crit.shape
+            cut_left = int(n_i_coil*percentage_left)
+            cut_right = int(n_i_coil*percentage_right)
+            max_ind = np.argmax(I_crit[cut_left:n_i_coil-cut_right,:], axis=0)+cut_left
+            types = np.zeros_like(max_ind)
+        case ('smart_following', float(), float()):
+            _, percentage_left, percentage_right, tunnel_width = max_algorithm
+            max_ind = np.zeros(I_crit.shape[1], dtype=int)
+            types = np.zeros_like(max_ind)
+        case _:
+            raise Exception("This algorithm for finding maxima in IcMatrix does not exist yet") 
+
+        
+    coil_max = np.diag(I_coil[max_ind,:])
+    term_max = np.diag(I_term[max_ind,:])
+    crit_max = np.diag(I_crit[max_ind,:])
+    
+    types = np.zeros_like(coil_max)
+    if manual is not None:
+        bottom, demarcation, top = manual
+        types[bottom:demarcation] = 1
+        types[demarcation:top] = 2
+    
+    return np.row_stack((types,coil_max, term_max, crit_max))
 
 def asymmetry_factors_IcMatrix(data, manual=None, I_0=None, mod_width=None, tests=True):
     """
@@ -588,15 +566,18 @@ def asymmetry_factors_IcMatrix(data, manual=None, I_0=None, mod_width=None, test
     a2 = (a2_extend + a2_midpoint)*0.5 
      
     # a3 
-    a3_up = np.mean(upper_Phimax[3]-a2+upper_Phimax[2])
-    a3_low = np.mean(lower_Phimax[3]-a1)
-    a3 = np.mean([a3_low,a3_up])
+    a3_up = upper_Phimax[3]-a2+upper_Phimax[2]
+    a3_low = lower_Phimax[3]-a1
+    a3 = np.mean(np.concatenate((a3_up, a3_low)))
 
     # test if a1 and a2 and 3 are sensible
     if tests:
-        print(f"demarcation line test \nextend a2-a1 = {a2_extend-a1_extend} \nmidpoint a2-a1 = {a2_midpoint-a1_midpoint} vs. \nreal {(np.max(lower_Phimax[2]) + np.min(upper_Phimax[2]))/2}")
-        print(f"test min(a1,a2)+a3 = {min(a1,a2)+a3}")
-
+        print("demarcation line comparison"
+              f"\nextend a2-a1 = {a2_extend-a1_extend} "
+              f"\nmidpoints a2-a1 = {a2_midpoint-a1_midpoint} "
+              f"\ndata midpoint {(np.max(lower_Phimax[2]) + np.min(upper_Phimax[2]))/2}")
+        print()
+        print(f"min(a1,a2)+a3 = {min(a1,a2)+a3}")
         #test horizontal extend
         print("horizontal extend", np.max(lower_Phimax[1]) - np.min(lower_Phimax[1]))
         print()
@@ -826,6 +807,7 @@ def plot_IV(filepath,
             which_lines=slice(0, None),
             label=["$V_{13}$", "$V_{23}$", "$V_{12}$"],
             invert_plotting_order=True,
+            offset_location=None,
             legend=True,
             show=False, close=True, tight_layout=False, save_loc=None,
             transform_axis=(0,0,1,1),
@@ -872,9 +854,12 @@ def plot_IV(filepath,
     # find_index om files_generated to then extract correct offset
     files_generated = np.genfromtxt(filepath.parent/"files_generated.txt", dtype=str)
     file_index = np.where(files_generated == filepath.name)
-    offsets = np.genfromtxt(filepath.parent/"offset.txt")
-    offset = offsets[file_index].flatten()
-
+    offset = 0
+    if offset_location is not None:
+        offsets = np.genfromtxt(filepath.parent/"offset.txt")
+        offset = offsets[file_index].flatten()  
+    
+        
     I = data[interval,0]
     Vs = data[interval,1:] - np.nan_to_num(offset)
     Vs = Vs[:,which_lines]
@@ -930,8 +915,9 @@ def load_files_generated(file_loc, files_generated="files_generated.txt"):
     output = numbers.view((float, len(numbers.dtype.names)))
     n_i_coil = len(np.unique(output[:,0]))
     n_i_term = len(output[:,0]) / n_i_coil
-    if n_i_term %1 == 0:
-        raise ValueError("the data is not complete")
+    if int(n_i_term) != n_i_term:
+        print(n_i_coil, n_i_term)
+        raise Exception("the data is not complete")
         np.ceil(n_i_term)
         np.empty(n_i_coil * n_i_term - len(numbers))
         output = np.append()
@@ -940,11 +926,11 @@ def load_files_generated(file_loc, files_generated="files_generated.txt"):
     
     
 
-def plot_max_IVs(data, file_loc, 
-                 files_generated="files_generated.txt", 
-                 start=0, 
-                 save=None,
-                 show=True, close=True, **plot_kwargs):
+def plot_max_IVs(data, file_loc:str|Path, 
+                 files_generated:str="files_generated.txt", 
+                 start:int=0, 
+                 save:str|Path=None,
+                 show:bool=True, close:bool=True, **plot_kwargs):
     """
     plot_max_IVs
         plot all Ivs on the phi max curve
@@ -974,15 +960,16 @@ def plot_max_IVs(data, file_loc,
     I_terms = data[2,start:]
 
     print("       coil      term")
-    for i, I in enumerate(zip(I_coils, I_terms), start=start):
-        I_coil, I_term = I
+    for i, (I_coil, I_term) in enumerate(zip(I_coils, I_terms), start=start):
+        I_coil *= 1e6
+        I_term *= 1e6
         print(i,": ", I_coil, I_term)
         coil_index = np.argmin(np.abs(IVs[:,0,0]-I_coil))
         term_index = np.argmin(np.abs(IVs[coil_index,:,1]-I_term))
         
         I_term_real = IVs[coil_index,term_index,1]
         print(I_term_real)
-        file = f"IV_with_coil_{str(I_coil).rstrip('0')}uA_term_{str(I_term_real).rstrip('0')}uA.dat"
+        file = f"IV_with_coil_{str(round(I_coil, 4)).rstrip('0')}uA_term_{str(round(I_term_real, 4)).rstrip('0')}uA.dat"
 
         plot_IV(file_loc/file, close=False, **plot_kwargs)
         title = f"{str(i).zfill(3)}_coil={I_coil:.1f}, term={I_term_real:.1f}"

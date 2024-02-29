@@ -134,10 +134,10 @@ def plot_IcH(I_coils, I_crits,
              coil_factor=1, 
              second_coil_factor=None,
              crit_factor=1,
-             ax=None, 
-             figsize=(5.5,3), 
+             ax=None,
+             units=(1e-3, 1e-6),
+             figsize=(4.5,3), 
              which_lines=slice(0,None),
-             title="",
              show=False, close=True, tight_layout=False, save_loc=None,
              transform_axis=(0,0,1,1),
              **plot_params):
@@ -185,14 +185,14 @@ def plot_IcH(I_coils, I_crits,
     
     if ax is None:
         _,ax = plt.subplots(figsize=figsize)
-
-    ax.set_title(title)
+        if transform_axis is None:
+            transform_axis = (0,0.05, 1, 1)
     
-    ax.plot(I_coil*1e3*coil_factor, I_crit*crit_factor*1e6, **plot_params)
+    ax.plot(I_coil*coil_factor/units[0], I_crit*crit_factor/units[1], **plot_params)
     if coil_factor == 1:
-        plt.xlabel(r"$I_{\text{coil}}$ " + print_unit(r"\milli \ampere"))
+        plt.xlabel(print_name_value_unit("I", "coil", unit=num_2_si_factor(units[0])+r"\ampere"))
     else:
-        plt.xlabel(r"$B$ " + print_unit(r"\milli \tesla"))
+        plt.xlabel(print_name_value_unit("B", unit=num_2_si_factor(units[0])+r"\tesla"))
     if second_coil_factor is not None:
         f = lambda x: x/coil_factor*second_coil_factor
         g = lambda x: x/coil_factor/second_coil_factor
@@ -201,9 +201,10 @@ def plot_IcH(I_coils, I_crits,
         ax.tick_params(top=False, which='both')
         ax2.tick_params(axis="x", direction='in', which='both')
     if crit_factor == 1:
-        ax.set_ylabel(r"$I_{\text{c}}$ " + print_unit(r"\micro\ampere"))
+        # ax.set_ylabel(r"$I_{\text{c}}$ " + print_unit(r"\micro\ampere"))
+        ax.set_ylabel(print_name_value_unit("I", "c", unit=num_2_si_factor(units[1])+r"\ampere"))
     else:
-        ax.set_ylabel(r"$i_{\text{c}}$")
+        ax.set_ylabel(print_name_value_unit("i","c"))
     ax.grid(which='major', alpha=0.5)
     ax.grid(which='minor', alpha=0.1)
 
@@ -320,23 +321,20 @@ def find_peaks_in_IcH(I_coils, I_crits,
         I_crits_smooth = savgol_filter(I_crits, **filter_params)
     else:
         I_crits_smooth = I_crits
-    peaks, _ = find_peaks(I_crits_smooth, **find_peak_params)
 
     if '+' in swp and '-' in swp:
-        # remove start and end point, because the will most definitely not be real maxima
-        peaks = [peak for peak in peaks if peak >= start_peak or peak <= len(I_crits_smooth)-start_peak-1]
-        peaks = [peak for peak in peaks if len(I_crits_smooth)/2 -end_peak-1 >= peak or peak >= len(I_crits_smooth)/2 + end_peak]
+          
+        one_way, other_way = np.array_split(I_crits_smooth, 2)
+        peaks_one_way, _ = find_peaks(one_way[start_peak:len(one_way)-end_peak-1], **find_peak_params)
+        peaks_other_way, _ = find_peaks(other_way[end_peak:len(other_way)-start_peak-1], **find_peak_params)
         
-        if end_peak == 0:
-            peaks = peaks[:int(len(peaks)/2)+1] + peaks[int(len(peaks)/2):]
-        assert (len(peaks))%2 == 0, "the amount of peaks is not even, did you not use double sweep?"
-        count_peaks = int(len(peaks)/2)
-
-        peak_currs_all = I_coils[peaks]
-        peak_currs_up = peak_currs_all[:count_peaks]
-        peak_currs_down = peak_currs_all[count_peaks:]
-        peak_currs = [peak_currs_up, peak_currs_down]
+        assert len(peaks_one_way) == len(peaks_other_way), "the amount of peaks is not the same in both directions"
+        peak_currs = [I_coils[peaks_one_way], I_coils[len(one_way)+peaks_other_way]]
+        peaks = np.append(peaks_one_way, len(one_way)+peaks_other_way)
+        
     else:
+        peaks, _ = find_peaks(I_crits_smooth, **find_peak_params)
+        
         # remove start and end point, because the will most definitely not be real maxima
         peaks = [peak for peak in peaks if peak >= start_peak or peak <= len(I_crits_smooth)-end_peak-1]
         peak_currs = I_coils[peaks]
@@ -455,6 +453,7 @@ def plot_V_phi(I_coils, V_s, I_var,
                coil_factor=1, 
                second_coil_factor=None,
                which_lines=slice(0,-1), 
+               units=(1, 1, 1),
                max_indices=None, 
                figsize=(5.7,3.15), 
                show=False, close=True, tight_layout=False, save_loc=None,
@@ -491,32 +490,32 @@ def plot_V_phi(I_coils, V_s, I_var,
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
 
-    plt.plot(I_coils[:,which_lines]*1e3*coil_factor,
-             V_s[:,which_lines]*1e6, 
-             label=[ rf"\num[round-mode=places, round-precision=1]{{{x}}}" for x in I_var[which_lines]*1e6],
+    plt.plot(I_coils[:,which_lines]/units[0]*coil_factor,
+             V_s[:,which_lines]/units[1], 
+             label=[ rf"\num[round-mode=places, round-precision=1]{{{x}}}" for x in I_var[which_lines]/units[2]],
              **plot_params)
     
     if max_indices is not None:
         for i, m in enumerate(max_indices[which_lines]):
-            plt.axvline(I_coils[m,i]*1e3, linestyle="--")
+            plt.axvline(I_coils[m,i]*units[0], linestyle="--")
     
     if coil_factor == 1:
-        plt.xlabel(r"$I_{\text{coil}}$ " + print_unit(r"\milli \ampere"))
+        plt.xlabel(r"$I_{\text{coil}}$ " + print_unit(fr"{num_2_si_factor(units[0])} \ampere"))
     else:
-        plt.xlabel(r"$B$ " + print_unit(r"\milli \tesla"))
+        plt.xlabel(r"$B$ " + print_unit(fr"{num_2_si_factor(units[0])}  \tesla"))
     if second_coil_factor is not None:
-        f = lambda x: x/coil_factor*second_coil_factor
-        g = lambda x: x/coil_factor/second_coil_factor
+        f = lambda x: x/coil_factor*second_coil_factor*units[0]
+        g = lambda x: x/coil_factor/second_coil_factor/units[0]
         ax2 = ax.secondary_xaxis("top", functions=(f,g), zorder=1)
         ax2.set_xlabel(print_name_value_unit("\phi", "a"), va='bottom')
         ax.tick_params(top=False, which='both')
         ax2.tick_params(axis="x", direction='in', which='both')
 
-    plt.ylabel("$V$ " + print_unit(r"\micro\volt"))
+    plt.ylabel("$V$ " + print_unit(fr"{num_2_si_factor(units[1])} \volt"))
     plt.grid(which='major', alpha=0.5)
     plt.grid(which='minor', alpha=0.1)
     plt.legend(loc='center left', 
-               bbox_to_anchor=(1, 0.5), title=r"$I_{\text{term}}$" + print_unit(r"\micro\ampere"))
+               bbox_to_anchor=(1, 0.5), title=r"$I_{\text{term}}$" + print_unit(fr"{num_2_si_factor(units[2])} \ampere"))
     plot_env(show=show, 
              close=close, 
              tight_layout=tight_layout, 
@@ -681,6 +680,16 @@ def V_phi_analysis(I_coils, V_s, I_var,
     mod_width_kwargs:
         other kwargs for extract mod_width_kwargs 
     
+    Returns
+    ----------
+    I_coils_max: np.array
+        I_coils at maximum of V_s
+    voltages_max: np.array
+        voltages at maximum of V_s
+    transfer_func: np.array
+        transfer function of selected lines in V/Phi0 
+    mod_width: num
+        modulation width of V(Phi)
     """
     match which_voltage:
         case 'V13':
@@ -695,6 +704,8 @@ def V_phi_analysis(I_coils, V_s, I_var,
             V_s = V_s[:,2::3]
             I_var = I_var[2::3]
             I_coils = I_coils[:,2::3]
+        case None:
+            pass
 
     # special case when only one line is investigated
     if isinstance(which_lines, int):
@@ -720,11 +731,10 @@ def V_phi_analysis(I_coils, V_s, I_var,
         else:
             min_coil_idx = np.argmin(np.abs(I_coils-interv_i_coil[0]), axis=0)[0]
             max_coil_idx = np.argmin(np.abs(I_coils-interv_i_coil[1]), axis=0)[0]
-
+            
             I_coils = I_coils[min_coil_idx:max_coil_idx, which_lines]
             V_s = V_s[min_coil_idx:max_coil_idx, which_lines]
     
-
     V_smooth = np.empty_like(V_s)
     V_deriv = np.zeros_like(V_s)
     V_deriv_smooth = np.zeros_like(V_s)
@@ -766,7 +776,15 @@ def V_phi_analysis(I_coils, V_s, I_var,
                  V_s*1e6)
         plt.plot(I_coils*1e3*coil_factor,
                  V_smooth*1e6)
-        plot_V_phi_analysis(I_coils_max, voltages_max, transfer_func, mod_width, ax=plt.gca(), coil_factor=coil_factor, horz_extend=10)
+        plot_V_phi_analysis(I_coils_max, 
+                            voltages_max, 
+                            transfer_func, 
+                            mod_width, 
+                            ax=plt.gca(), 
+                            coil_factor=coil_factor, 
+                            horz_extend=10)
+        plt.xlabel("I_coil [mA]")
+        plt.ylabel("V [µV]")
         
         for i_m, line in zip(max_deriv_indices, range(len(max_deriv_indices))):
             plt.axvline(I_coils[i_m, line]*1e3*coil_factor, linestyle="--", c="red")
@@ -777,11 +795,17 @@ def V_phi_analysis(I_coils, V_s, I_var,
                  V_deriv*1e6)
         plt.plot(I_coils*1e3*coil_factor,
                  V_deriv_smooth*1e6)
+        plt.xlabel("I_coil [mA]")
+        plt.ylabel("dV/dI_coil [µV/mA]")
         plt.show()
     
     return I_coils_max, voltages_max, transfer_func, mod_width
 
-def plot_V_phi_analysis(I_coils, voltages, transfer_func, mod_width, ax, horz_extend=1, coil_factor=1):
+def plot_V_phi_analysis(I_coils, voltages, transfer_func, mod_width, 
+                        ax, 
+                        units=(1,1),
+                        horz_extend=1, 
+                        coil_factor=1):
 
     """
     plot results of V_phi_analysis by showing fitted lines of transfer function
@@ -800,10 +824,10 @@ def plot_V_phi_analysis(I_coils, voltages, transfer_func, mod_width, ax, horz_ex
 
     for i in range(I_coils.shape[0]):
 
-        ax.plot([I_coils[i]*1e3 * coil_factor-horz_extend, 
-                 I_coils[i]*1e3* coil_factor+horz_extend], 
-                [1e6*voltages[i]-horz_extend*transfer_func[i]*1e3/mod_width/coil_factor, 
-                 1e6*voltages[i]+horz_extend*transfer_func[i]*1e3/mod_width/coil_factor],
+        ax.plot([I_coils[i]/units[0] * coil_factor-horz_extend, 
+                 I_coils[i]/units[0]* coil_factor+horz_extend], 
+                [voltages[i]/units[1]-horz_extend*transfer_func[i]/(units[1]/units[0]*mod_width*coil_factor), 
+                 voltages[i]/units[1]+horz_extend*transfer_func[i]/(units[1]/units[0]*mod_width*coil_factor)],
                  "--", c='black')
         
 def V_phi_horizontal_displacement(I_coils, voltages, transfer_func, mod_width, height_value=None):
@@ -816,7 +840,12 @@ def V_phi_horizontal_displacement(I_coils, voltages, transfer_func, mod_width, h
         results from V_phi_analysis
     height_value: None, num
         height at which the distance of lines is measured.
-        if none it will be calculated automatically
+        if None it will be calculated automatically
+        
+    Returns
+    ----------
+    horizontal_offset: np.array
+        horizontal offset of transfer function lines
     """
 
     if height_value is None:
@@ -876,6 +905,8 @@ def plot_IV(data,
     I = data[:,1::2]
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
+        if transform_axis is None:
+            transform_axis = (0,0.05,1,1)
 
     ax.plot(V[:,which_lines]*1/units[0], I[:,which_lines]*1/units[1], label=label, **plot_params)
 
