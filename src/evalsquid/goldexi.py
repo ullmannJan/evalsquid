@@ -274,7 +274,10 @@ def extract_Icmax_from_IcH(I_coils, I_crits,
     #     assert ((I_coils[I_0_index]-peak_coil_currents) > (np.max(I_coils) - np.min(I_coils))*check_width).any()
 
     # return maximum critical current
-    return np.diag(I_crits[I_0_index,:])
+    if len(I_crits.shape) == 1:
+        return I_crits[I_0_index]
+    else:
+        return np.diag(I_crits[I_0_index, :])
 
 def find_peaks_in_IcH(I_coils, I_crits,
                       which_line=0, 
@@ -350,7 +353,9 @@ def find_peaks_in_IcH(I_coils, I_crits,
 
     return peaks, peak_currs
 
-def extract_A_eff_from_IcH(I_coils, I_crits, coil_factor, which_lines=0, **kwargs):  
+def extract_A_eff_from_IcH(I_coils, I_crits, coil_factor, 
+                           which_lines=0, 
+                           **kwargs):  
     """
     extracts the effective Area in m^2
 
@@ -453,6 +458,7 @@ def plot_V_phi(I_coils, V_s, I_var,
                coil_factor=1, 
                second_coil_factor=None,
                which_lines=slice(0,-1), 
+               which_voltage='V13',
                units=(1, 1, 1),
                max_indices=None, 
                figsize=(5.7,3.15), 
@@ -486,6 +492,22 @@ def plot_V_phi(I_coils, V_s, I_var,
     **plot_env_kw
         other options for plotting.plot_env()
     """
+    
+    match which_voltage:
+        case 'V13':
+            V_s = V_s[:,::3]
+            I_var = I_var[::3]
+            I_coils = I_coils[:,::3]
+        case 'V12':
+            V_s = V_s[:,1::3]
+            I_var = I_var[1::3]
+            I_coils = I_coils[:,1::3]
+        case 'V23':
+            V_s = V_s[:,2::3]
+            I_var = I_var[2::3]
+            I_coils = I_coils[:,2::3]
+        case None:
+            pass
 
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
@@ -646,7 +668,6 @@ def V_phi_analysis_old(I_coils, V_13s, I_var,
 def V_phi_analysis(I_coils, V_s, I_var, 
                    mod_width = None,
                    which_voltage='V13', 
-                   coil_factor=1,
                    which_lines=0, 
                    interv_i_coil=None,
                    swp='+-',
@@ -665,8 +686,6 @@ def V_phi_analysis(I_coils, V_s, I_var,
         if none it will be extracted automatically
     which_voltage: str
         either 'V13', 'V12' or 'V23'
-    coil_factor: digit
-        factor to use for x-axis normalization
     which_lines: slice/int/np.array(int)/list
         which lines to display
     interv_i_coil: None/Tuple(digit)
@@ -772,28 +791,28 @@ def V_phi_analysis(I_coils, V_s, I_var,
     #plot helpful diagrams
     if plot_diagram:
         fig1 = plt.figure(1) 
-        plt.plot(I_coils*1e3*coil_factor,
+        plt.plot(I_coils*1e3,
                  V_s*1e6)
-        plt.plot(I_coils*1e3*coil_factor,
+        plt.plot(I_coils*1e3,
                  V_smooth*1e6)
         plot_V_phi_analysis(I_coils_max, 
                             voltages_max, 
                             transfer_func, 
                             mod_width, 
+                            units=(1e-3,1e-6),
                             ax=plt.gca(), 
-                            coil_factor=coil_factor, 
-                            horz_extend=10)
+                            vert_extend=np.min(V_s)-np.max(V_s)/1.8e-6)
         plt.xlabel("I_coil [mA]")
         plt.ylabel("V [µV]")
         
-        for i_m, line in zip(max_deriv_indices, range(len(max_deriv_indices))):
-            plt.axvline(I_coils[i_m, line]*1e3*coil_factor, linestyle="--", c="red")
+        for voltage_line, idx_max in enumerate(max_deriv_indices):
+            plt.axvline(I_coils[idx_max, voltage_line]*1e3, linestyle="--", c="red")
 
         # plotting derivatives
         fig2 = plt.figure(2) 
-        plt.plot(I_coils*1e3*coil_factor,
+        plt.plot(I_coils*1e3,
                  V_deriv*1e6)
-        plt.plot(I_coils*1e3*coil_factor,
+        plt.plot(I_coils*1e3,
                  V_deriv_smooth*1e6)
         plt.xlabel("I_coil [mA]")
         plt.ylabel("dV/dI_coil [µV/mA]")
@@ -804,7 +823,8 @@ def V_phi_analysis(I_coils, V_s, I_var,
 def plot_V_phi_analysis(I_coils, voltages, transfer_func, mod_width, 
                         ax, 
                         units=(1,1),
-                        horz_extend=1, 
+                        horz_extend=None, 
+                        vert_extend=None,
                         coil_factor=1):
 
     """
@@ -823,12 +843,20 @@ def plot_V_phi_analysis(I_coils, voltages, transfer_func, mod_width,
     mod_width = np.mean(mod_width)
 
     for i in range(I_coils.shape[0]):
+        
+        if horz_extend is not None:
+            x = [I_coils[i]/units[0] * coil_factor-horz_extend, 
+                I_coils[i]/units[0] * coil_factor+horz_extend]
+            y = [voltages[i]/units[1]-horz_extend*transfer_func[i]/(units[1]/units[0]*mod_width*coil_factor), 
+                voltages[i]/units[1]+horz_extend*transfer_func[i]/(units[1]/units[0]*mod_width*coil_factor)]
+        if vert_extend is not None:
+            x = [I_coils[i]/units[0] * coil_factor - vert_extend/transfer_func[i]*units[1]/units[0]*mod_width*coil_factor,
+                 I_coils[i]/units[0] * coil_factor + vert_extend/transfer_func[i]*units[1]/units[0]*mod_width*coil_factor]
+            y = [voltages[i]/units[1] - vert_extend,
+                 voltages[i]/units[1] + vert_extend]
+        
 
-        ax.plot([I_coils[i]/units[0] * coil_factor-horz_extend, 
-                 I_coils[i]/units[0]* coil_factor+horz_extend], 
-                [voltages[i]/units[1]-horz_extend*transfer_func[i]/(units[1]/units[0]*mod_width*coil_factor), 
-                 voltages[i]/units[1]+horz_extend*transfer_func[i]/(units[1]/units[0]*mod_width*coil_factor)],
-                 "--", c='black')
+        ax.plot(x,y, "--", c='black')
         
 def V_phi_horizontal_displacement(I_coils, voltages, transfer_func, mod_width, height_value=None):
     """

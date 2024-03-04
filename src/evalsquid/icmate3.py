@@ -677,6 +677,7 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
                  term_factor=1,
                  crit_factor=1, 
                  calculate_errors=False,
+                 units = (1,1,1),
                  ax=None,
                  figsize=(8,5),
                  title=r"$I_{\text{crit}}(H)$ @ ",
@@ -729,21 +730,28 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
     
+    # find correct files for given I_terms
     if isinstance(I_term, (list, np.ndarray)):
         for I_t in I_term:
             index = int(np.round(np.mean(np.argmin(np.abs(I_terms_form - I_t), axis=1)))) 
             
             if calculate_errors:
-                label = rf"$({np.mean(I_terms_form[:,index])*term_factor:.2f} \pm {np.std(I_terms_form[:,index])*term_factor:.2f})\,$"
+                label = rf"$({np.mean(I_terms_form[:,index])*term_factor/units[1]:.2f} \pm {np.std(I_terms_form[:,index])*term_factor/units[1]:.2f})\,$"
             else:
-                label = rf"\num[round-mode=places, round-precision=1]{{{np.mean(I_terms_form[:,index])*term_factor:.2f}}}"
+                label = rf"\num[round-mode=places, round-precision=1]{{{np.mean(I_terms_form[:,index])*term_factor/units[1]:.2f}}}"
             
-            ax.plot(I_coils_form[:,index]*1e-3*coil_factor, I_crits_form[:,index]*crit_factor, label=label, **plot_params)
+            ax.plot(I_coils_form[:,index]*coil_factor/units[0], I_crits_form[:,index]*crit_factor/units[2], label=label, **plot_params)
 
         if term_factor != 1:
-            leg = ax.legend(title=r"$i_{\text{term}}$ ", loc='center left', bbox_to_anchor=(1, 0.5), fancybox=False)
+            leg = ax.legend(title=r"$i_{\text{term}}$ ", 
+                            loc='center left', 
+                            bbox_to_anchor=(1, 0.5), 
+                            fancybox=False)
         else:
-            leg = ax.legend(title=r"$I_{\text{term}}$ " + print_unit(r"\micro\ampere"), loc='center left', bbox_to_anchor=(1, 0.5), fancybox=False)
+            leg = ax.legend(title=r"$I_{\text{term}}$ " + print_unit(num_2_si_factor(units[1])+r"\ampere"), 
+                            loc='center left', 
+                            bbox_to_anchor=(1, 0.5), 
+                            fancybox=False)
 
         for label in leg.texts:
             text = label.get_text()
@@ -759,14 +767,14 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
 
         if calculate_errors:
             label = (r"$I_{\text{term}} = " + 
-                rf"({np.mean(I_terms_form[:,index])*term_factor:.2f} \pm {np.std(I_terms_form[:,index])*term_factor:.2f})\,$" + 
-                print_unit(r"\micro\ampere", add_brackets=False))
+                rf"({np.mean(I_terms_form[:,index])*term_factor/units[1]:.2f} \pm {np.std(I_terms_form[:,index])*term_factor/units[1]:.2f})\,$" + 
+                print_unit(num_2_si_factor(units[1])+r"\ampere", add_brackets=False))
         else:
             label = (r"$I_{\text{term}} = " + 
-                rf"{np.mean(I_terms_form[:,index])*term_factor:.2f} \,$" + 
-                print_unit(r"\micro\ampere", add_brackets=False))
+                rf"{np.mean(I_terms_form[:,index])*term_factor/units[1]:.2f} \,$" + 
+                print_unit(num_2_si_factor(units[1])+r"\ampere", add_brackets=False))
     
-        ax.plot(I_coils_form[:,index]*coil_factor*1e-3, I_crits_form[:,index]*crit_factor, **plot_params)
+        ax.plot(I_coils_form[:,index]*coil_factor/units[0], I_crits_form[:,index]*crit_factor/units[2], **plot_params)
 
         if not (title == ""):
             ax.set_title(title + label, pad=15)
@@ -774,9 +782,9 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
 
 
     if coil_factor != 1:
-        ax.set_xlabel(r"$B$"+print_unit(r"\milli\tesla"))
+        ax.set_xlabel(r"$B$"+print_unit(num_2_si_factor(units[0])+r"\tesla"))
     else:
-        ax.set_xlabel(r"$I_{\text{coil}}$ " + print_unit(r"\milli\ampere"))
+        ax.set_xlabel(r"$I_{\text{coil}}$ " + print_unit(num_2_si_factor(units[0])+r"\ampere"))
     if second_coil_factor is not None:
         f = lambda x: x/coil_factor*second_coil_factor
         g = lambda x: x/coil_factor/second_coil_factor
@@ -787,7 +795,7 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
     if crit_factor != 1:
         ax.set_ylabel(r"$i_{\text{crit}}$")
     else:
-        ax.set_ylabel(r"$I_{\text{crit}}$ " + print_unit(r"\micro\ampere"))
+        ax.set_ylabel(r"$I_{\text{crit}}$ " + print_unit(num_2_si_factor(units[2])+r"\ampere"))
 
     ax.grid(which='major', alpha=0.5)
     ax.grid(which='minor', alpha=0.1)
