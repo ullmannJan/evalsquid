@@ -65,14 +65,17 @@ def get_offset(voltage, method=("derivative=0", 1e-4, 0.1)):
             offset_region_start_idx = max(islands[max_island_idx][0], min_idx)
             offset_region_end_idx = min(offset_region_start_idx + len(islands[max_island_idx]), max_idx)
 
-            offset = np.mean(IV_top_to_bottom[offset_region_start_idx:offset_region_end_idx])
+            if offset_region_start_idx >= offset_region_end_idx:
+                offset = 0
+            else:
+                offset = np.mean(IV_top_to_bottom[offset_region_start_idx:offset_region_end_idx])
             
-            return offset   
+            return np.nan_to_num(offset)   
         
         case _:
             raise ValueError("Invalid method provided. Please provide a valid method.")
 
-def get_critical_current(current, voltage, voltage_krit, method="simple", offset=None):
+def get_critical_current_idx(current, voltage, volt_criterion, method="simple", offset=None):
     
     if offset is not None:
         voltage -= offset
@@ -80,18 +83,20 @@ def get_critical_current(current, voltage, voltage_krit, method="simple", offset
     match method:
         case "simple":
             sweep_up = voltage[:int(len(voltage)/4)]
-            idx = np.argmin(np.abs(sweep_up - voltage_krit))
-            if sweep_up[idx] > voltage_krit*2:
-                # if the voltage is too high, the critical current has to be calculated from the other side
-                sweep_up = voltage[-int(len(voltage)/4):]
-                idx = np.argmin(np.abs(sweep_up - voltage_krit))
-                
-            return current[idx]
+            # get last value that is still under the critical voltage
+            idxs = np.where(sweep_up > volt_criterion)[0]
+            idx = 0
+            if len(idxs) != 0:
+                idx = idxs[0]
+            # if that is the first index it means all voltages are higher than the voltage
+            # criterion, thus we need to look at the last quarter of the voltage array          
+            if idx == 0:
+                sweep_up = voltage[int(3*len(voltage)/4):]
+                idcs = np.where(sweep_up > volt_criterion)[0]
+                if len(idcs) != 0:
+                    idx = idcs[0] + int(3*len(voltage)/4)
+                else:
+                    return -1     
             
-
-if __name__ == "__main__":
-    current = np.concatenate((np.linspace(0,1,1000), np.linspace(1,-1,1000), np.linspace(-1,0,1000)))
-    offset = 0.04
-    voltage = current**3 - offset
-
-    print(get_offset(voltage)) 
+            return idx
+            

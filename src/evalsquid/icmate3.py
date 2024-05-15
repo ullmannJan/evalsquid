@@ -15,6 +15,7 @@ from vispy import color
 
 from .strings import print_unit, print_name_value_unit, tex_, num_2_si_factor
 from .plotting import plot_env
+from .physics import get_critical_current_idx, get_offset
 
 def plot_V_phi(data_dir=Path(r"C:\Users\ullmann\Desktop\output\I_1=-0.017464"), 
                plot_sweep = '+',
@@ -987,20 +988,20 @@ def load_files_generated(file_loc, files_generated="files_generated.txt"):
     """
     
 
-    regex = re.compile("IV_with_coil_(.*)uA_term_(.*)uA")
-    numbers = np.fromregex(file_loc/files_generated, regex, [('coil', float),('term', float)])
-
+    regex = re.compile("(\d+)_(\d+)_IV_with_coil_(.*)uA_term_(.*)uA")
+    numbers = np.fromregex(file_loc/files_generated, regex, [('coil_idx',float),('term_idx',float),
+                                                             ('coil', float),('term', float)])
     output = numbers.view((float, len(numbers.dtype.names)))
     n_i_coil = len(np.unique(output[:,0]))
-    n_i_term = len(output[:,0]) / n_i_coil
-    if int(n_i_term) != n_i_term:
-        print(n_i_coil, n_i_term)
-        raise Exception("the data is not complete")
-        np.ceil(n_i_term)
-        np.empty(n_i_coil * n_i_term - len(numbers))
-        output = np.append()
-    n_i_term = int(n_i_term)
-    return output.reshape((n_i_coil, n_i_term,-1))
+    n_i_term = len(np.unique(output[:,1]))
+    # if int(n_i_term) != n_i_term:
+    #     print(n_i_coil, n_i_term)
+    #     raise Exception("the data is not complete")
+    #     np.ceil(n_i_term)
+    #     np.empty(n_i_coil * n_i_term - len(numbers))
+    #     output = np.append()
+    # n_i_term = int(n_i_term)
+    return output[:,2:].reshape((n_i_coil, n_i_term,-1))
     
     
 
@@ -1061,3 +1062,39 @@ def plot_max_IVs(data, file_loc:str|Path,
             plt.show()
         if close:
             plt.close()
+            
+from evalsquid.utils import printProgressBar
+
+def generate_IcMatrix(main_dir, files_generated_file="files_generated.txt", volt_criterion=1e-2, offsets=0):
+    main_dir = Path(main_dir)
+    data_dir = main_dir/"data"
+    # load files_generated as list of strings
+    files_generated = np.loadtxt(main_dir/files_generated_file, dtype=str)
+    file_data = load_files_generated(main_dir, files_generated_file)
+
+    # array to store i_coil; i_term; i_crit
+    output = np.empty(len(files_generated))
+    
+    offsets_table = False
+    if type(offsets) == str or type(offsets) == Path:
+        offsets = np.loadtxt(offsets, delimiter=";")
+        offsets_table = True
+    elif type(offsets) == float or type(offsets) == int:
+        offsets = np.full(len(files_generated), offsets)
+    
+    printProgressBar(0, len(files_generated), prefix = 'Progress:', suffix = 'Complete', length = 50)
+    for i, file in enumerate(files_generated):
+        # load data
+        data = np.loadtxt(data_dir/file)
+    
+        if not offsets_table:
+            offsets[i] = get_offset(data[:,1], method=("derivative=0", 1e-4, 0.1))
+
+        output[i] = data[get_critical_current_idx(data[:,0], data[:,1], volt_criterion, offset=offsets[i]), 0]
+        
+        printProgressBar(i + 1, len(files_generated), prefix = 'Progress:', suffix = 'Complete', length = 50)
+        
+    return np.column_stack((file_data.reshape(-1,2), output)), offsets
+
+
+    
