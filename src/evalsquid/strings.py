@@ -20,7 +20,7 @@ def print_unit(unit, add_tex=True, add_brackets=True, add_gap=False):
     """
     output = rf'\si{{{unit}}}' 
     if add_brackets:
-        output = r'\left[' + output + r'\right]'
+        output = r'\left(' + output + r'\right)'
     if add_gap:
         if add_tex:
             output = r'\,' + output

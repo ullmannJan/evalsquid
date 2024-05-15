@@ -346,6 +346,7 @@ def find_peaks_in_IcH(I_coils, I_crits,
         plt.plot(I_coils,I_crits)
         plt.plot(I_coils,I_crits_smooth)
         for peak in peaks:
+            print(peak, I_coils[peak])
             plt.axvline(I_coils[peak])
         plt.ylabel(r"I\_crit [A]")
         plt.xlabel(r"I\_coil [A]")
