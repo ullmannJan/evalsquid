@@ -6,6 +6,9 @@ from scipy.signal import savgol_filter
 def effective_area(delta_B):
     return PHI_0 / delta_B
 
+def area_to_radius(area):
+    return np.sqrt(area / np.pi)
+
 
 class mSQUID:
     def __init__(self, n_junctions):
@@ -75,7 +78,28 @@ def get_offset(voltage, method=("derivative=0", 1e-4, 0.1)):
         case _:
             raise ValueError("Invalid method provided. Please provide a valid method.")
 
-def get_critical_current_idx(current, voltage, volt_criterion, method="simple", offset=None):
+def get_critical_current_idx(current, 
+                             voltage, 
+                             volt_criterion, 
+                             method="simple", 
+                             offset=None):
+    """
+    Get the index of the critical current based on the given voltage array.
+
+    Parameters:
+        current (array-like): The current values.
+        voltage (array-like): The voltage values.
+        volt_criterion (float): The critical voltage criterion in SI units.
+        method (str, optional): The method to use for finding the critical current index. Defaults to "simple".
+        offset (float, optional): The voltage offset to subtract from the voltage values. Defaults to None.
+
+    Returns:
+        int: The index of the critical current.
+
+    Raises:
+        None
+
+    """
     
     if offset is not None:
         voltage -= offset
