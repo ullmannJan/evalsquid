@@ -18,9 +18,10 @@ from functools import cache
 from time import perf_counter
 
 
-from .strings import print_unit, print_name_value_unit, tex_, num_2_si_factor
-from .plotting import plot_env
-from .physics import get_critical_current_idx, get_offset
+from evalsquid.strings import print_unit, print_name_value_unit, tex_, num_2_si_factor
+from evalsquid.plotting import plot_env
+from evalsquid.physics import get_critical_current_idx, get_offset
+from evalsquid.utils import printProgressBar
 
 def plot_V_phi(data_dir=Path(r"C:\Users\ullmann\Desktop\output\I_1=-0.017464"), 
                plot_sweep = '+',
@@ -81,9 +82,9 @@ def format_IcMatrix(data,
     interp: bool
         whether to interpolate between points. The resolution can be determined with steps
     interv_i_term: tuple(float, float)
-        interval of I_terminal where to extract the data and where to perform the interpolation
+        interval of I_terminal in SI where to extract the data and where to perform the interpolation
     interv_i_coil: tuple(float, float)
-        interval of I_coil where to extract the data and where to perform the interpolation
+        interval of I_coil in SI where to extract the data and where to perform the interpolation
     steps: tuple(int, int)
         x and y steps to interpolate for. This setting is only used with interp=True
     interp_method: str
@@ -232,10 +233,10 @@ def format_IcMatrix(data,
         else:
             min_term_idx = np.unravel_index(np.argmin(np.abs(I_terms-interv_i_term[0])), shape)[1]
             max_term_idx = np.unravel_index(np.argmin(np.abs(I_terms-interv_i_term[1])), shape)[1]
+            
             # in case interv_i_term is given in the wrong order
             if min_term_idx > max_term_idx:
                 min_term_idx, max_term_idx = max_term_idx, min_term_idx
-                
         I_coils = I_coils[min_coil_idx:max_coil_idx, min_term_idx:max_term_idx]
         I_terms = I_terms[min_coil_idx:max_coil_idx, min_term_idx:max_term_idx]
         I_crits = I_crits[min_coil_idx:max_coil_idx, min_term_idx:max_term_idx]
@@ -1093,14 +1094,14 @@ def plot_max_IVs(data, file_loc:str|Path,
             plt.show()
         if close:
             plt.close()
-            
-from evalsquid.utils import printProgressBar
+        
 
 def generate_IcMatrix(main_dir, 
                       files_generated_file="files_generated.txt", 
                       volt_criterion=1e-2, 
                       offsets=0,
-                      volt_index=1):
+                      volt_index=1,
+                      append=""):
     
     if volt_index == 0:
         raise ValueError("volt_index must be 1 or higher, because 0 is reserved for current index")
@@ -1114,6 +1115,13 @@ def generate_IcMatrix(main_dir,
 
     # array to store i_coil; i_term; i_crit
     output = np.full(file_data.shape[0]*file_data.shape[1], np.nan)
+    if append == "":
+        start_index = 0
+    else:
+        ic_s = load_IcMatrix(append)[:,2]*1e-6
+        start_index = ic_s.shape[0]
+        output[:start_index] = ic_s
+        print(ic_s)
     
     offsets_table = False
     if type(offsets) == str or type(offsets) == Path:
@@ -1125,8 +1133,8 @@ def generate_IcMatrix(main_dir,
     else:
         offsets = np.zeros(num_files)
     
-    printProgressBar(0, num_files, prefix = 'Progress:', suffix = 'Complete', length = 50)
-    for i, file in enumerate(files_generated):
+    printProgressBar(0, num_files-start_index, prefix = 'Progress:', suffix = 'Complete', length = 50)
+    for i, file in enumerate(files_generated[start_index:], start=start_index):
         # load data
         data = load_IV(data_dir/file)    
     
@@ -1139,7 +1147,7 @@ def generate_IcMatrix(main_dir,
                                               offset=offsets[i])
         output[i] = data[crit_index, 0]
         
-        printProgressBar(i + 1, num_files, prefix = 'Progress:', suffix = 'Complete', length = 50)
+        printProgressBar(i-start_index + 1, num_files-start_index, prefix = 'Progress:', suffix = 'Complete', length = 50)
         
     return np.column_stack((file_data.reshape(-1,2)[:num_files], output[:num_files]*1e6)), offsets
 
@@ -1170,19 +1178,21 @@ def live_icmatrix_from_file(main_dir,
     list_of_files = np.loadtxt(main_dir/files_generated, dtype=str)
     ic_matrix_file = main_dir/ic_matrix_location/f"Ic_{volt_criterion*1e6:.1f}uV.txt"
     ic_matrix_file.parent.mkdir(parents=True, exist_ok=True)
-    if not use_old_file:
-        data, _ = generate_IcMatrix(main_dir, 
-                                    files_generated, 
-                                    volt_criterion, 
-                                    volt_index=volt_index,
-                                    offsets=offset,)
-        
-        save_IcMatrix(ic_matrix_file, 
-                    data,
-                    delimiter=";")
+    if use_old_file:
+        append=ic_matrix_file
     else:
-        data = np.loadtxt(ic_matrix_file, delimiter=";")   
-        list_of_files = list_of_files[:len(data)]
+        append=""
+    data, _ = generate_IcMatrix(main_dir, 
+                                files_generated, 
+                                volt_criterion, 
+                                volt_index=volt_index,
+                                offsets=offset,
+                                append=append)
+    
+    save_IcMatrix(ic_matrix_file, 
+                data,
+                delimiter=";")
+
          
     data_form = format_IcMatrix(data)
     coils = data_form[0]
