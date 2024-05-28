@@ -243,6 +243,54 @@ def format_IcMatrix(data,
     
     return I_coils, I_terms, I_crits
 
+def combine_IcMatrix(ic_matrix_1, ic_matrix_2):
+    """Combine two IcMatrices into one
+    
+    Only works if terminal sweep is not changed between them
+    and you do it after format_IcMatrix() has been applied
+    """
+    
+    shape_1 = ic_matrix_1[0].shape
+    shape_2 = ic_matrix_2[0].shape
+    
+    # determine if the terminal sweep is the same
+    if shape_1[1] != shape_2[1]:
+        raise Exception("The terminal sweep is not the same")
+    
+    coils_1 = ic_matrix_1[0][:,0]
+    coils_2 = ic_matrix_2[0][:,0]
+    
+    # cut nan columns
+    # TODO add check for nan columns
+    if coils_1[-1] < coils_2[-1]:
+        cut_nans = 1
+        coils_1 = coils_1[:-1]
+        ic_matrix_1 = (ic_matrix_1[0][:-1,:],
+                       ic_matrix_1[1][:-1,:],
+                       ic_matrix_1[2][:-1,:])
+    else:
+        cut_nans = 1
+        coils_2 = coils_2[:-1]
+        ic_matrix_2 = (ic_matrix_2[0][:-1,:],
+                       ic_matrix_2[1][:-1,:],
+                       ic_matrix_2[2][:-1,:])
+        
+    # sort the coils as a combined array
+    combined_coils = np.concatenate((coils_1, coils_2))
+    sort_idxs = np.argsort(combined_coils)
+    
+    # create placeholders for the new matrices
+    new_coils = np.empty((shape_1[0]+shape_2[0]-cut_nans, shape_1[1]))
+    new_terms = np.empty((shape_1[0]+shape_2[0]-cut_nans, shape_1[1]))
+    new_crits = np.empty((shape_1[0]+shape_2[0]-cut_nans, shape_1[1]))
+
+    new_coils = np.concatenate((ic_matrix_1[0], ic_matrix_2[0]))[sort_idxs,:]
+    new_terms = np.concatenate((ic_matrix_1[1], ic_matrix_2[1]))[sort_idxs,:]
+    new_crits = np.concatenate((ic_matrix_1[2], ic_matrix_2[2]))[sort_idxs,:]
+    
+    return new_coils, new_terms, new_crits 
+    
+
 def load_PhiMax(filepath, 
                 I_0=None, 
                 mod_width=None,
@@ -1121,7 +1169,6 @@ def generate_IcMatrix(main_dir,
         ic_s = load_IcMatrix(append)[:,2]*1e-6
         start_index = ic_s.shape[0]
         output[:start_index] = ic_s
-        print(ic_s)
     
     offsets_table = False
     if type(offsets) == str or type(offsets) == Path:
