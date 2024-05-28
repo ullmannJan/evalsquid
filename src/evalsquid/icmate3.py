@@ -595,14 +595,14 @@ def get_IcMatrix_maxima(I_coil, I_term, I_crit,
             tunnel_width_half = tunnel_width//2
             # go to middle of the contour plot
             current_coil_idx = coil_steps//2
-            
             # upper cpr
             for term_idx in range(term_steps//2, term_steps):
                 min_tunnel = min(term_steps-2,max(0, current_coil_idx-tunnel_width_half))
                 max_tunnel = max(1, min(coil_steps-1, current_coil_idx+tunnel_width_half))
-                tunnel_values = I_crit[min_tunnel: max_tunnel,
+                tunnel_values = I_crit[min_tunnel:max_tunnel,
                                        term_idx]
-                current_coil_idx = current_coil_idx-tunnel_width_half+np.argmax(tunnel_values)
+                current_coil_idx = min(min_tunnel+np.argmax(tunnel_values),
+                                       coil_steps-1)
                 max_ind[term_idx] = current_coil_idx
             
             # lower cpr
@@ -612,14 +612,15 @@ def get_IcMatrix_maxima(I_coil, I_term, I_crit,
                 max_tunnel = max(1, min(coil_steps-1, current_coil_idx+tunnel_width_half))
                 tunnel_values = I_crit[min_tunnel: max_tunnel,
                                        term_idx]
-                current_coil_idx = current_coil_idx-tunnel_width_half+np.argmax(tunnel_values)
+                current_coil_idx = min(min_tunnel+np.argmax(tunnel_values),
+                                       coil_steps-1)
                 max_ind[term_idx] = current_coil_idx
                       
             
         case _:
             raise Exception("This algorithm for finding maxima in IcMatrix does not exist yet") 
 
-        
+    print(max_ind)
     coil_max = np.diag(I_coil[max_ind,:])
     term_max = np.diag(I_term[max_ind,:])
     crit_max = np.diag(I_crit[max_ind,:])
