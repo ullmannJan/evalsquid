@@ -625,13 +625,13 @@ def get_IcMatrix_maxima(I_coil, I_term, I_crit,
                 tunnel_values = I_crit[min_tunnel:max_tunnel,
                                        term_idx]
                 if smoothing:
-                    smooth = savgol_filter(tunnel_values, tunnel_width_half, 2)
+                    smooth = savgol_filter(tunnel_values, tunnel_width_half, 3)
                     max_index = np.argmax(smooth)
+                    
                     # test if neighboring values are higher and choose those instead
-                    if tunnel_values[max_index] < tunnel_values[max_index-1]:
-                        max_index -= 1
-                    elif tunnel_values[max_index] < tunnel_values[max_index+1]:
-                        max_index += 1
+                    neighbors = tunnel_values[max_index-1:max_index+2]
+                    if len(neighbors) > 0:
+                        max_index += np.argmax(neighbors)-1
                         
                 else:
                     max_index = np.argmax(tunnel_values)
@@ -650,11 +650,12 @@ def get_IcMatrix_maxima(I_coil, I_term, I_crit,
                 if smoothing:
                     smooth = savgol_filter(tunnel_values, tunnel_width_half, 2)
                     max_index = np.argmax(smooth)
+                    
                     # test if neighboring values are higher and choose those instead
-                    if tunnel_values[max_index] < tunnel_values[max_index-1]:
-                        max_index -= 1
-                    elif tunnel_values[max_index] < tunnel_values[max_index+1]:
-                        max_index += 1
+                    neighbors = tunnel_values[max_index-1:max_index+2]
+                    if len(neighbors) > 0:
+                        max_index += np.argmax(neighbors)-1
+
                 else:
                     max_index = np.argmax(tunnel_values)
                 
@@ -788,14 +789,15 @@ def plot_CPR_fit(fit_params, CPR_data,
     
     plot_env(show=show, close=close, tight_layout=tight_layout, save_loc=save_loc, ax=ax, transform_axis=transform_axis)
 
-def fit_CPR(delta, F, fit_func=None, **fit_kwargs):
+def fit_CPR(delta, F, fit_func=None, 
+            p0=[0.5,0.5], **fit_kwargs):
     
     if fit_func is None:
         CPR_fit_func = CPR_fit_function()
     else:
         CPR_fit_func = fit_func
     
-    popt, pcov = curve_fit(CPR_fit_func, delta, F, **fit_kwargs)
+    popt, pcov = curve_fit(CPR_fit_func, delta, F, p0=p0, **fit_kwargs)
     print(popt)
     return popt, pcov
 
@@ -857,10 +859,11 @@ def asymmetry_factors_IcMatrix(data, manual=None, I_0=None, mod_width=None, verb
 
     a1 = (a1_extend + a1_midpoint)*0.5 
     a2 = (a2_extend + a2_midpoint)*0.5 
-     
+    
     # a3 
     a3_up = upper_Phimax[3]-a2+upper_Phimax[2]
     a3_low = lower_Phimax[3]-a1
+    
     a3 = np.mean(np.concatenate((a3_up, a3_low)))
 
     # test if a1 and a2 and 3 are sensible
