@@ -7,16 +7,15 @@ Module that contains most of the functionality of IcMate Plotting
 import numpy as np
 import matplotlib.pyplot as plt
 from pathlib import Path
-script_dir = Path(__file__).parent.resolve()
 import re
 import warnings
 import vispy.plot as vp
 from vispy import color
 import os
-from time import sleep
 from functools import cache
 from time import perf_counter
-
+from scipy.optimize import curve_fit
+from scipy.signal import savgol_filter
 
 from evalsquid.strings import print_unit, print_name_value_unit, tex_, num_2_si_factor
 from evalsquid.plotting import plot_env
@@ -61,11 +60,30 @@ def load_IcMatrix(file_path, delimiter=";", **kwargs) -> np.ndarray:
     return np.genfromtxt(file_path, delimiter=delimiter, **kwargs)
 
 def save_IcMatrix(file_path, data, delimiter=";", **kwargs):
-    np.savetxt(file_path, data, delimiter=delimiter, **kwargs)
-
+    # if it is a formated matrix
+    if isinstance(data, tuple) and len(data) == 3:
+        # reverse every second block of i_terms
+        new_coil = data[0].copy()
+        new_term = data[1].copy()
+        new_crit = data[2].copy()
+        new_coil[1::2,:] = new_coil[1::2,::-1]
+        new_term[1::2,:] = new_term[1::2,::-1]
+        new_crit[1::2,:] = new_crit[1::2,::-1]
+        
+        outdata = np.vstack((new_coil.flatten(), 
+                             new_term.flatten(),
+                             new_crit.flatten())).T
+        np.savetxt(file_path, outdata*1e6, delimiter=delimiter, **kwargs)
+    # if it is a simple list
+    elif len(data.shape) == 2:
+        np.savetxt(file_path, data, delimiter=delimiter, **kwargs)
+    else:
+        raise Exception("Data has wrong shape")
+    
 def format_IcMatrix(data, 
                   repair=None, 
                   interp=False, 
+                  scale_factor=1e-6,
                   interv_i_term=None, 
                   interv_i_coil=None, 
                   interp_steps=(900,1100), 
@@ -192,9 +210,9 @@ def format_IcMatrix(data,
         I_crits = np.ma.masked_equal(I_crits, 0)
 
     # SI units
-    I_coils *= 1e-6
-    I_terms *= 1e-6
-    I_crits *= 1e-6
+    I_coils *= scale_factor
+    I_terms *= scale_factor
+    I_crits *= scale_factor
 
     if interp:
             #cutting to correct size
@@ -586,9 +604,14 @@ def get_IcMatrix_maxima(I_coil, I_term, I_crit,
             cut_right = int(n_i_coil*percentage_right)
             max_ind = np.argmax(I_crit[cut_left:n_i_coil-cut_right,:], axis=0)+cut_left
             
-        case ('tunnel_following', int()):
-            
-            _, tunnel_width = max_algorithm
+        case ('tunnel_following', int()) | ('tunnel_following', int(), bool()):
+       
+            # fit a parabola to the tunnel and find the maximum
+            if len(max_algorithm) == 2:
+                _, tunnel_width = max_algorithm
+                smoothing = False
+            else:
+                _, tunnel_width, smoothing = max_algorithm
             
             coil_steps, term_steps = I_crit.shape
             max_ind = np.zeros(term_steps, dtype=int)
@@ -601,8 +624,20 @@ def get_IcMatrix_maxima(I_coil, I_term, I_crit,
                 max_tunnel = max(1, min(coil_steps-1, current_coil_idx+tunnel_width_half))
                 tunnel_values = I_crit[min_tunnel:max_tunnel,
                                        term_idx]
-                current_coil_idx = min(min_tunnel+np.argmax(tunnel_values),
-                                       coil_steps-1)
+                if smoothing:
+                    smooth = savgol_filter(tunnel_values, tunnel_width_half, 2)
+                    max_index = np.argmax(smooth)
+                    # test if neighboring values are higher and choose those instead
+                    if tunnel_values[max_index] < tunnel_values[max_index-1]:
+                        max_index -= 1
+                    elif tunnel_values[max_index] < tunnel_values[max_index+1]:
+                        max_index += 1
+                        
+                else:
+                    max_index = np.argmax(tunnel_values)
+                
+                current_coil_idx = min(min_tunnel+max_index,
+                                    coil_steps-1)
                 max_ind[term_idx] = current_coil_idx
             
             # lower cpr
@@ -612,18 +647,33 @@ def get_IcMatrix_maxima(I_coil, I_term, I_crit,
                 max_tunnel = max(1, min(coil_steps-1, current_coil_idx+tunnel_width_half))
                 tunnel_values = I_crit[min_tunnel: max_tunnel,
                                        term_idx]
-                current_coil_idx = min(min_tunnel+np.argmax(tunnel_values),
-                                       coil_steps-1)
+                if smoothing:
+                    smooth = savgol_filter(tunnel_values, tunnel_width_half, 2)
+                    max_index = np.argmax(smooth)
+                    # test if neighboring values are higher and choose those instead
+                    if tunnel_values[max_index] < tunnel_values[max_index-1]:
+                        max_index -= 1
+                    elif tunnel_values[max_index] < tunnel_values[max_index+1]:
+                        max_index += 1
+                else:
+                    max_index = np.argmax(tunnel_values)
+                
+                current_coil_idx = min(min_tunnel+max_index,
+                                        coil_steps-1)
                 max_ind[term_idx] = current_coil_idx
-                      
+            
             
         case _:
             raise Exception("This algorithm for finding maxima in IcMatrix does not exist yet") 
 
-    print(max_ind)
     coil_max = np.diag(I_coil[max_ind,:])
     term_max = np.diag(I_term[max_ind,:])
     crit_max = np.diag(I_crit[max_ind,:])
+    # if term is reversed, reverse all
+    if term_max[0] > term_max[-1]:
+        coil_max = coil_max[::-1]
+        term_max = term_max[::-1]
+        crit_max = crit_max[::-1]
     
     types = np.zeros_like(coil_max)
     if manual is not None:
@@ -632,6 +682,131 @@ def get_IcMatrix_maxima(I_coil, I_term, I_crit,
         types[demarcation:top] = 2
     
     return np.row_stack((types,coil_max, term_max, crit_max))
+
+def calculate_CPR(phi_max_data,
+                  asymmetry_factors,
+                  beta_L,
+                  mod_width=1,
+                  I_0=1):
+    
+    # lower CPR of junction 1
+    lower_phimax_idxs = np.where(phi_max_data[0] == 1)
+    upper_phimax_idxs = np.where(phi_max_data[0] == 2)
+    
+    i_coil = phi_max_data[1,:]/mod_width
+    i_term = phi_max_data[2,:]/I_0
+    i_crit = phi_max_data[3,:]/I_0
+    
+    a1, a2, a3 = asymmetry_factors
+    l1, l2, l3, l4 = (1,1,1,1)
+    mu_1, mu_2 = (0,0)
+    
+    # CPR of junction 1 (upper one)
+    phi_bias = beta_L/2 * ((l1+l2-l3-l4)/2 * i_crit[upper_phimax_idxs] \
+                            + (3*l2-l1-l3-l4)/4 * i_term[upper_phimax_idxs])
+    
+    delta_1 = -2*np.pi*(i_coil[upper_phimax_idxs] + phi_bias)\
+              + np.pi*beta_L* i_term[upper_phimax_idxs]/4 + mu_1
+    
+    F1_a1_I0 = -i_term[upper_phimax_idxs]/a1 + a2/a1
+    
+    # CPR of junction 2 (lower one)
+    phi_bias = beta_L/2 * ((l1+l2-l3-l4)/2 * i_crit[lower_phimax_idxs] \
+                            + (3*l2-l1-l3-l4)/4 * i_term[lower_phimax_idxs])
+    
+    delta_2 = -2*np.pi*(i_coil[lower_phimax_idxs] + phi_bias)\
+               - np.pi*beta_L* i_term[lower_phimax_idxs]/4 + mu_2
+    
+    F2_a2_I0 = i_term[lower_phimax_idxs]/a1 + a1/a2
+    
+    return np.row_stack((delta_1, F1_a1_I0)), np.row_stack((delta_2, F2_a2_I0))
+
+def load_CPR(filepath, **kwargs):
+    data = np.loadtxt(filepath, **kwargs).T
+    
+    idxs_1 = np.where(np.invert(np.isnan(data[0])))[0]
+    idxs_2 = np.where(np.invert(np.isnan(data[2])))[0]
+    
+    CPR_up = data[:2, idxs_1]
+    CPR_low = data[2:, idxs_2]
+    
+    return CPR_up, CPR_low
+
+def save_CPR(filepath, CPR_data, **kwargs):
+    CPR_up_len = CPR_data[0].shape[1]
+    CPR_low_len = CPR_data[1].shape[1]
+    
+    output = np.full((max(CPR_low_len, CPR_up_len), 4), np.nan)
+    output[:CPR_up_len,:2] = CPR_data[0].T
+    output[:CPR_low_len,2:] = CPR_data[1].T
+    
+    np.savetxt(filepath, output, **kwargs,
+               header="delta_1 F1_a1_I delta_2 F2_a2_I",
+               comments="#")
+    
+def plot_CPR(delta, F, 
+             fmt="x",
+             ax=None,
+             show=False, close=True, tight_layout=False, save_loc=None,
+             transform_axis=(0, 0, 1, 1),
+            **plot_kwargs):
+    if ax is None:
+        _, ax = plt.subplots()
+        
+    ax.plot(delta, F, fmt, **plot_kwargs)
+    
+    ax.set_xlabel(r"$\delta$")
+    ax.set_ylabel(r"$F_i / (a_i I_0)$")
+    
+    plot_env(show=show, close=close, tight_layout=tight_layout, save_loc=save_loc, ax=ax, transform_axis=transform_axis)
+    
+    return ax
+
+def plot_CPR_fit(fit_params, CPR_data, 
+                 fit_func = None, 
+                 ax=None,
+                 show=False, close=True, tight_layout=False, save_loc=None,
+                transform_axis=(0, 0, 1, 1),
+                **plot_kwargs):
+    
+    start = np.min(CPR_data[0])
+    end = np.max(CPR_data[0])
+    boundary = 0.5*(np.max(CPR_data[0]) - np.min(CPR_data[0]))
+    delta = np.linspace(start-boundary, end+boundary, 1000)
+    
+    if fit_func is None:
+        CPR_fit_func = CPR_fit_function()
+    else:
+        CPR_fit_func = fit_func
+    
+    F = CPR_fit_func(delta, *fit_params)
+    plt.plot(delta, F,
+             label=f"Fit S={fit_params[1]:.2f} $\mu$={fit_params[0]:.2f}",
+             **plot_kwargs)
+    
+    plt.legend()
+    
+    plot_env(show=show, close=close, tight_layout=tight_layout, save_loc=save_loc, ax=ax, transform_axis=transform_axis)
+
+def fit_CPR(delta, F, fit_func=None, **fit_kwargs):
+    
+    if fit_func is None:
+        CPR_fit_func = CPR_fit_function()
+    else:
+        CPR_fit_func = fit_func
+    
+    popt, pcov = curve_fit(CPR_fit_func, delta, F, **fit_kwargs)
+    print(popt)
+    return popt, pcov
+
+def CPR_fit_function(N=100):
+    return lambda delta, a, b: CPR_recursive(delta, a, b, N=N)
+
+def CPR_recursive(delta, a, b, N=10):
+    if N == 0:
+        return delta-a
+    else:
+        return np.sin(delta-a-b*CPR_recursive(delta, a, b, N=N-1))
 
 def asymmetry_factors_IcMatrix(data, manual=None, I_0=None, mod_width=None, verbose=True):
     """
@@ -706,7 +881,9 @@ def plot_IcIterm(I_coil, I_coils_form, I_terms_form, I_crits_form,
                  coil_factor=1,
                  term_factor=1,
                  crit_factor=1,
-                 ax=None, figsize=(6,5), 
+                 units=(1,1,1),
+                 ax=None, 
+                 figsize=(6,5), 
                  show=False, close=True, tight_layout=False, save_loc=None,
                  transform_axis=(-0.025,0, 0.9, 0.9),
                  **plot_params):
@@ -749,35 +926,63 @@ def plot_IcIterm(I_coil, I_coils_form, I_terms_form, I_crits_form,
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
     if isinstance(I_coil, (list, np.ndarray)):
+
         for I_co in I_coil:
-            #find closest index to given value
+        #find closest index to given value
             index = int(np.round(np.mean(np.argmin(np.abs(I_coils_form - I_co), axis=0))))
-            label = rf" ${np.mean(I_coils_form[index,:])*coil_factor*1e-3:.2f}$"
+            label = rf" ${np.mean(I_coils_form[index,:])*coil_factor/units[0]:.2f}$"
                     
-            ax.plot(I_terms_form[index,:]*term_factor, I_crits_form[index,:]*crit_factor, label=label, **plot_params)
+            ax.plot(I_terms_form[index,:]*term_factor/units[1], 
+                    I_crits_form[index,:]*crit_factor/units[2], 
+                    label=label, 
+                    **plot_params)
 
         if coil_factor != 1:
-            ax.legend(title=print_name_value_unit(r"$B$", unit=r"\milli\tesla"))
+            ax.legend(title=print_name_value_unit(r"$B$", unit=num_2_si_factor(units[0])+r"\tesla"),
+                      loc='center left', 
+                      bbox_to_anchor=(1, 0.5), 
+                      fancybox=False)
         else:
-            ax.legend(title=r"$I_{\text{coil}}$ " + print_unit(r"\milli\ampere"))
+            ax.legend(title=r"$I_{\text{coil}}$ " + print_unit(num_2_si_factor(units[0])+r"\ampere"),
+                      loc='center left', 
+                      bbox_to_anchor=(1, 0.5), 
+                      fancybox=False)
         ax.set_title(r"$I_{\text{crit}}(I_{\text{term}})$")
+    
+    elif isinstance(I_coil, (type(None), tuple)):
+        if I_coil is None:
+            start, end = 0, None
+        else:
+            start = np.argmin(np.abs(I_coils_form[:,0] - I_coil[0]))
+            end = np.argmin(np.abs(I_coils_form[:,0] - I_coil[1]))
+            if start > end:
+                start, end = end, start
+
+        
+        ax.plot(I_terms_form[:, start:end].T*term_factor/units[1], 
+                I_crits_form[:, start:end].T*crit_factor/units[2], 
+                **plot_params)
+        # ax.set_title(r"$I_{\text{crit}}(I_{\text{term}})$"+ f"({I_coils_form[start, 0]:.1f};{I_coils_form[end, 0]:.1f})")
+    
     else:
         # find closest index to given value
         index = int(np.round(np.mean(np.argmin(np.abs(I_coils_form - I_coil), axis=0))))
 
         ax.set_title(r"$I_{\text{crit}}(I_{\text{term}})$ @ $I_{\text{coil}} = " +
-                rf"{np.mean(I_coils_form[index,:])*coil_factor*1e-3:.2f}\,$" + 
-                print_unit(r"\milli\ampere", add_brackets=False))
-        ax.plot(I_terms_form[index,:]*term_factor, I_crits_form[index,:]*crit_factor, **plot_params)
+                rf"{np.mean(I_coils_form[index,:])*coil_factor/units[0]:.2f}\,$" + 
+                print_unit(num_2_si_factor(units[0])+r"\ampere", add_brackets=False))
+        ax.plot(I_terms_form[index,:]*term_factor/units[1], 
+                I_crits_form[index,:]*crit_factor/units[2], 
+                **plot_params)
 
     if term_factor != 1:
         ax.set_xlabel(r"$i_{\text{term}}$")
     else:
-        ax.set_xlabel(r"$I_{\text{term}}$ " + print_unit(r"\micro\ampere"))
+        ax.set_xlabel(r"$I_{\text{term}}$ " + print_unit(num_2_si_factor(units[1])+r"\ampere"))
     if crit_factor != 1:
         ax.set_ylabel(r"$i_{\text{crit}}$")
     else:
-        ax.set_ylabel(r"$I_{\text{crit}}$ " + print_unit(r"\micro\ampere"))
+        ax.set_ylabel(r"$I_{\text{crit}}$ " + print_unit(num_2_si_factor(units[2])+r"\ampere"))
     ax.grid(which='major', alpha=0.5)
     ax.grid(which='minor', alpha=0.1)
     plot_env(show=show, 
@@ -788,6 +993,41 @@ def plot_IcIterm(I_coil, I_coils_form, I_terms_form, I_crits_form,
         transform_axis=transform_axis)
 
     return ax
+
+def IcIcoil_from_IcMatrix(I_term, 
+                          I_coils_form, I_terms_form, I_crits_form,
+                          coil_factor=1,
+                          term_factor=1,
+                          crit_factor=1
+                        ):
+    
+    if isinstance(I_term, (list, np.ndarray)):
+        idxs = []
+        for I_t in I_term:
+            index = int(np.round(np.mean(np.argmin(np.abs(I_terms_form - I_t), axis=1)))) 
+            idxs.append(index)
+            
+        idxs = np.sort(idxs)
+        return I_coils_form[:,idxs]*coil_factor, I_terms_form[:,idxs]*term_factor, I_crits_form[:,idxs]*crit_factor,
+    
+    elif I_term is None:
+       return I_coils_form*coil_factor, I_terms_form*term_factor, I_crits_form*crit_factor 
+        
+    else:
+        index = int(np.round(np.mean(np.argmin(np.abs(I_terms_form - I_term), axis=1)))) 
+
+        return I_coils_form[:,index]*coil_factor, I_terms_form[:,index]*crit_factor, I_crits_form[:,index]*coil_factor
+
+def save_IcIcoil(file_path, I_coil, I_term, I_crit, 
+                 coil_factor=1,
+                 term_factor=1,
+                 crit_factor=1,):
+    np.savetxt(file_path, np.column_stack((I_coil[:,0]*coil_factor, 
+                                           I_crit[:,:]*crit_factor)), 
+               header=r"I_coil\I_term "\
+                   + " ".join(f"{i:.18e}" for i in np.mean(I_term*term_factor, axis=0))\
+                   + "\n",
+               comments="#")
 
 def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form, 
                  coil_factor=1,
@@ -853,6 +1093,7 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
     
     # find correct files for given I_terms
     if isinstance(I_term, (list, np.ndarray)):
+        
         for I_t in I_term:
             index = int(np.round(np.mean(np.argmin(np.abs(I_terms_form - I_t), axis=1)))) 
             
@@ -883,6 +1124,15 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
 
         if not (title == ""):
             ax.set_title(title[:-3], pad=15)
+    
+    elif I_term is None:
+        ax.plot(I_coils_form*coil_factor/units[0], 
+                I_crits_form*crit_factor/units[2], 
+                **plot_params)
+        
+        if not (title == ""):
+            ax.set_title(title + f" {np.min(I_terms_form)/units[1]:.1f} $\leq I_{{term}}  \leq$ {np.max(I_terms_form)/units[1]:.1f}", pad=15)
+           
     else:
         index = int(np.round(np.mean(np.argmin(np.abs(I_terms_form - I_term), axis=1)))) 
 
