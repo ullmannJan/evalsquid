@@ -82,9 +82,11 @@ def get_critical_current_idx(current,
                              voltage, 
                              volt_criterion, 
                              method="simple", 
+                             negative=False,
                              offset=None):
     """
     Get the index of the critical current based on the given voltage array.
+    it is thereby assumed that the IV is swept from 0 -> +I -> 0 -> -I -> 0
 
     Parameters:
         current (array-like): The current values.
@@ -106,7 +108,13 @@ def get_critical_current_idx(current,
         
     match method:
         case "simple":
-            sweep_up = voltage[:int(len(voltage)/4)]
+            if negative: 
+                start_idx = int(len(voltage)/2)
+                # minus because the voltage is negative in resistive state
+                sweep_up = -voltage[start_idx:int(3*len(voltage)/4)]
+            else:
+                start_idx = 0
+                sweep_up = voltage[start_idx:int(len(voltage)/4)]
             # get last value that is still under the critical voltage
             idxs = np.where(sweep_up > volt_criterion)[0]
             idx = 0
@@ -115,12 +123,23 @@ def get_critical_current_idx(current,
             # if that is the first index it means all voltages are higher than the voltage
             # criterion, thus we need to look at the last quarter of the voltage array          
             if idx == 0:
-                sweep_up = voltage[int(3*len(voltage)/4):]
-                idcs = np.where(sweep_up > volt_criterion)[0]
-                if len(idcs) != 0:
-                    idx = idcs[0] + int(3*len(voltage)/4)
+                if negative:
+                    start_idx = int(len(voltage)/4)
+                    # minus because the voltage is negative in resistive state
+                    sweep_up = -voltage[start_idx:int(len(voltage)/2)]
                 else:
-                    return -1     
-            
-            return idx
+                    start_idx = int(3*len(voltage)/4)
+                    sweep_up = voltage[start_idx:]
+                    
+                # get last value that is still under the critical voltage
+                idcs = np.where(sweep_up > volt_criterion)[0]
+                
+                if len(idcs) != 0:
+                    idx = idcs[0]
+                else:
+                    # end of the voltage region we are looking at
+                    idx = int(len(voltage)/4)-1
+                    
+            # print(idx) 
+            return idx + start_idx
             

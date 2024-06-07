@@ -61,6 +61,9 @@ def load_IcMatrix(file_path, delimiter=";", **kwargs) -> np.ndarray:
 
 def save_IcMatrix(file_path, data, delimiter=";", **kwargs):
     # if it is a formated matrix
+    file_path = Path(file_path)
+    neg_file_path = file_path.with_stem("-"+file_path.stem)
+    
     if isinstance(data, tuple) and len(data) == 3:
         # reverse every second block of i_terms
         new_coil = data[0].copy()
@@ -76,7 +79,10 @@ def save_IcMatrix(file_path, data, delimiter=";", **kwargs):
         np.savetxt(file_path, outdata*1e6, delimiter=delimiter, **kwargs)
     # if it is a simple list
     elif len(data.shape) == 2:
-        np.savetxt(file_path, data, delimiter=delimiter, **kwargs)
+        np.savetxt(file_path, data[:,:3], delimiter=delimiter, **kwargs)
+        # if negative ic was also measured
+        if data.shape[1] == 4:
+            np.savetxt(neg_file_path, data[:,[0,1,3]], delimiter=delimiter, **kwargs)
     else:
         raise Exception("Data has wrong shape")
     
@@ -718,7 +724,7 @@ def calculate_CPR(phi_max_data,
     delta_2 = -2*np.pi*(i_coil[lower_phimax_idxs] + phi_bias)\
                - np.pi*beta_L* i_term[lower_phimax_idxs]/4 + mu_2
     
-    F2_a2_I0 = i_term[lower_phimax_idxs]/a1 + a1/a2
+    F2_a2_I0 = i_term[lower_phimax_idxs]/a2 + a1/a2
     
     return np.row_stack((delta_1, F1_a1_I0)), np.row_stack((delta_2, F2_a2_I0))
 
@@ -790,25 +796,27 @@ def plot_CPR_fit(fit_params, CPR_data,
     plot_env(show=show, close=close, tight_layout=tight_layout, save_loc=save_loc, ax=ax, transform_axis=transform_axis)
 
 def fit_CPR(delta, F, fit_func=None, 
-            p0=[0.5,0.5], **fit_kwargs):
+            p0=[0.2,0.2], 
+            bounds = ([-np.pi,-2], [np.pi, 2]),
+            **fit_kwargs):
     
     if fit_func is None:
         CPR_fit_func = CPR_fit_function()
     else:
         CPR_fit_func = fit_func
     
-    popt, pcov = curve_fit(CPR_fit_func, delta, F, p0=p0, **fit_kwargs)
-    print(popt)
+    popt, pcov = curve_fit(CPR_fit_func, delta, F, p0=p0,
+                           bounds=bounds, **fit_kwargs)
     return popt, pcov
 
 def CPR_fit_function(N=100):
-    return lambda delta, a, b: CPR_recursive(delta, a, b, N=N)
+    return lambda delta, mu, S: CPR_recursive(delta, mu, S, N=N)
 
-def CPR_recursive(delta, a, b, N=10):
+def CPR_recursive(delta, mu, S, N=10):
     if N == 0:
-        return delta-a
+        return delta-mu
     else:
-        return np.sin(delta-a-b*CPR_recursive(delta, a, b, N=N-1))
+        return np.sin(delta-mu-S*CPR_recursive(delta, mu, S, N=N-1))
 
 def asymmetry_factors_IcMatrix(data, manual=None, I_0=None, mod_width=None, verbose=True):
     """
@@ -1403,7 +1411,9 @@ def generate_IcMatrix(main_dir,
                       volt_criterion=1e-2, 
                       offsets=0,
                       volt_index=1,
-                      append=""):
+                      negative=True,
+                      progressbar=True,
+                      append=False):
     
     if volt_index == 0:
         raise ValueError("volt_index must be 1 or higher, because 0 is reserved for current index")
@@ -1416,25 +1426,48 @@ def generate_IcMatrix(main_dir,
     file_data = load_files_generated(main_dir, files_generated_file)
 
     # array to store i_coil; i_term; i_crit
-    output = np.full(file_data.shape[0]*file_data.shape[1], np.nan)
-    if append == "":
-        start_index = 0
-    else:
-        ic_s = load_IcMatrix(append)[:,2]*1e-6
-        start_index = ic_s.shape[0]
-        output[:start_index] = ic_s
+    output = np.full((file_data.shape[0]*file_data.shape[1],2), np.nan)
     
+    save_dir = main_dir/"analysis"/Path(files_generated_file).stem
+    save_dir.mkdir(parents=True, exist_ok=True)
+    
+    # get offset
     offsets_table = False
+    offset_string = "_offs"
     if type(offsets) == str or type(offsets) == Path:
         offsets = np.loadtxt(offsets, delimiter=";")
         offsets_table = True
     elif type(offsets) == float or type(offsets) == int:
+        if offsets == 0:
+            offset_string = ""
         offsets = np.full(num_files, offsets)
         offsets_table = True
     else:
         offsets = np.zeros(num_files)
     
-    printProgressBar(0, num_files-start_index, prefix = 'Progress:', suffix = 'Complete', length = 50)
+    # get previous IcMatrix
+    volt_string = "13"
+    if volt_index == 2:
+        volt_string = "23"
+    if volt_index == 3:
+        volt_string = "12"
+    
+    ic_pos_file = save_dir/f"Ic{volt_string}(Icoil_It2)_{volt_criterion*1e6:.1f}uV{offset_string}.txt"
+    ic_neg_file = save_dir/f"-Ic{volt_string}(Icoil_It2)_{volt_criterion*1e6:.1f}uV{offset_string}.txt"
+    if append and ic_pos_file.exists() and ic_neg_file.exists():
+        ic_s_pos = load_IcMatrix(ic_pos_file)[:,2]*1e-6
+        ic_s_neg = load_IcMatrix(ic_neg_file)[:,2]*1e-6
+        start_index = ic_s_pos.shape[0]
+        output[:start_index, 0] = ic_s_pos
+        output[:start_index, 1] = ic_s_neg
+        if offset_string != "":
+            load_offset = np.loadtxt(save_dir/f"offsets.txt", delimiter=";")
+            offsets[:len(load_offset)] = load_offset
+    else:
+        start_index = 0
+    
+    if progressbar:    
+        printProgressBar(0, num_files-start_index, prefix = 'Progress:', suffix = 'Complete', length = 50)
     for i, file in enumerate(files_generated[start_index:], start=start_index):
         # load data
         data = load_IV(data_dir/file)    
@@ -1446,11 +1479,26 @@ def generate_IcMatrix(main_dir,
                                               data[:,volt_index], 
                                               volt_criterion, 
                                               offset=offsets[i])
-        output[i] = data[crit_index, 0]
+        if crit_index is not None:
+            output[i, 0] = data[crit_index, 0]
         
-        printProgressBar(i-start_index + 1, num_files-start_index, prefix = 'Progress:', suffix = 'Complete', length = 50)
+        if negative:
+            crit_neg_index = get_critical_current_idx(data[:,0], 
+                                              data[:,volt_index], 
+                                              volt_criterion, 
+                                              negative=True,
+                                              offset=offsets[i])
+            if crit_neg_index is not None:
+                output[i, 1] = data[crit_neg_index, 0]
         
-    return np.column_stack((file_data.reshape(-1,2)[:num_files], output[:num_files]*1e6)), offsets
+        if progressbar and i%10 == 0:    
+            printProgressBar(i-start_index + 1, num_files-start_index, prefix = 'Progress:', suffix = 'Complete', length = 50)
+    
+    ic_data = np.column_stack((file_data.reshape(-1,2)[:num_files], output[:num_files]*1e6))
+    save_IcMatrix(ic_pos_file, ic_data, delimiter=";")
+    if offset_string != "":
+        np.savetxt(save_dir/f"offsets.txt", offsets, delimiter=";")
+    return ic_data, offsets
 
 def load_IV(file_path):
     data = np.loadtxt(file_path)
