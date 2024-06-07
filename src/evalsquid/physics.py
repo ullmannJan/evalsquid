@@ -18,7 +18,7 @@ class mSQUID:
         return 0.5 + a_2 * beta_L / self.n_junctions
 
 
-def get_offset(voltage, method=("derivative=0", 1e-4, 0.1)):
+def get_offset(voltage, method=("derivative=0", 5e-7, 0.1)):
     """
     Calculate the offset value of a given voltage array.
 
@@ -59,6 +59,9 @@ def get_offset(voltage, method=("derivative=0", 1e-4, 0.1)):
             # calculate derivative
             IV_derivative_smooth = np.gradient(savgol_filter(IV_top_to_bottom, windowsize, 2))
             derivative_idxs = np.where(np.abs(IV_derivative_smooth) < derivative_criterion)[0]
+            
+            # plt.plot(IV_derivative_smooth)
+            # plt.show()
             
             # separate consecutive values that lie below the criterion into "islands"
             islands = np.split(derivative_idxs, np.where(np.diff(derivative_idxs) != 1)[0]+1)
@@ -104,7 +107,7 @@ def get_critical_current_idx(current,
     """
     
     if offset is not None:
-        voltage -= offset
+        voltage = voltage + offset
         
     match method:
         case "simple":

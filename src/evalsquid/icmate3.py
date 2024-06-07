@@ -1413,7 +1413,8 @@ def generate_IcMatrix(main_dir,
                       volt_index=1,
                       negative=True,
                       progressbar=True,
-                      append=False):
+                      append=False,
+                      offset_method=("derivative=0", 5e-7, 0.1)):
     
     if volt_index == 0:
         raise ValueError("volt_index must be 1 or higher, because 0 is reserved for current index")
@@ -1473,7 +1474,8 @@ def generate_IcMatrix(main_dir,
         data = load_IV(data_dir/file)    
     
         if not offsets_table:
-            offsets[i] = get_offset(data[:,volt_index], method=("derivative=0", 1e-4, 0.1))
+            offsets[i] = get_offset(data[:,volt_index], 
+                                    method=offset_method)
         
         crit_index = get_critical_current_idx(data[:,0], 
                                               data[:,volt_index], 
