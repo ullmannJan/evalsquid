@@ -15,12 +15,51 @@ import os
 from functools import cache
 from time import perf_counter
 from scipy.optimize import curve_fit
-from scipy.signal import savgol_filter
+from scipy.signal import savgol_filter, find_peaks
+from itertools import groupby
+
 
 from evalsquid.strings import print_unit, print_name_value_unit, tex_, num_2_si_factor
 from evalsquid.plotting import plot_env
 from evalsquid.physics import get_critical_current_idx, get_offset
 from evalsquid.utils import printProgressBar
+
+def generate_V_phi(main_dir, 
+                   constant_current = ("I_bias", 0),
+                   variable_current = ("I_term", 0),
+                   voltage_index = 1,
+                   files_generated="files_generated.txt",
+                   sweep = '+', 
+                   coil_factor = 1, 
+                   offsets=0,
+                   voltage_factor = 1):
+    # TODO: implement the generation of V(phi) data
+    raise NotImplementedError("This function is not implemented yet")
+    
+    if voltage_index < 1:
+        raise ValueError("Voltage index must be greater than 0")
+    
+    # raise NotImplementedError("This function is not implemented yet")
+    main_dir = Path(main_dir)
+    
+    files = load_files_generated(main_dir, files_generated=files_generated)*1e-6
+    n_coil, n_term = files.shape[:2]
+    
+    if constant_current[0] == "I_bias":
+        I_bias = constant_current[1]
+        I_terms = variable_current[1]
+        
+    
+    elif constant_current[0] == "I_term":
+        I_term = constant_current[1]
+        I_biases = variable_current[1]
+        
+        term_idcs = np.argmin(np.abs(files[:,:,1]-I_term), axis=1)
+       
+        # print(flat_files)
+
+    
+    
 
 def plot_V_phi(data_dir=Path(r"C:\Users\ullmann\Desktop\output\I_1=-0.017464"), 
                plot_sweep = '+',
@@ -59,10 +98,15 @@ def plot_V_phi(data_dir=Path(r"C:\Users\ullmann\Desktop\output\I_1=-0.017464"),
 def load_IcMatrix(file_path, delimiter=";", **kwargs) -> np.ndarray:
     return np.genfromtxt(file_path, delimiter=delimiter, **kwargs)
 
-def save_IcMatrix(file_path, data, delimiter=";", **kwargs):
+def save_IcMatrix(file_path, data,
+                  scale_factor=1e6, 
+                  voltage_scale_factor=1e3,
+                  delimiter=";", 
+                  **kwargs):
     # if it is a formated matrix
-    file_path = Path(file_path)
-    neg_file_path = file_path.with_stem("-"+file_path.stem)
+    pos_file_path = Path(file_path)
+    pos_file_path.parent.mkdir(parents=True, exist_ok=True)
+    neg_file_path = pos_file_path.with_stem("-"+pos_file_path.stem)
     
     if isinstance(data, tuple) and len(data) == 3:
         # reverse every second block of i_terms
@@ -72,14 +116,17 @@ def save_IcMatrix(file_path, data, delimiter=";", **kwargs):
         new_coil[1::2,:] = new_coil[1::2,::-1]
         new_term[1::2,:] = new_term[1::2,::-1]
         new_crit[1::2,:] = new_crit[1::2,::-1]
-        
+        new_crit = np.reshape(new_crit, (-1, new_crit.shape[2]))
+
         outdata = np.vstack((new_coil.flatten(), 
                              new_term.flatten(),
-                             new_crit.flatten())).T
-        np.savetxt(file_path, outdata*1e6, delimiter=delimiter, **kwargs)
+                             new_crit.T)).T
+        outdata[:,:3] *= scale_factor
+        outdata[:,5:] *= voltage_scale_factor
+        np.savetxt(pos_file_path, outdata, delimiter=delimiter, **kwargs)
     # if it is a simple list
     elif len(data.shape) == 2:
-        np.savetxt(file_path, data[:,:3], delimiter=delimiter, **kwargs)
+        np.savetxt(pos_file_path, data[:,:3], delimiter=delimiter, **kwargs)
         # if negative ic was also measured
         if data.shape[1] == 4:
             np.savetxt(neg_file_path, data[:,[0,1,3]], delimiter=delimiter, **kwargs)
@@ -90,6 +137,7 @@ def format_IcMatrix(data,
                   repair=None, 
                   interp=False, 
                   scale_factor=1e-6,
+                  voltage_scale_factor=1e-3,
                   interv_i_term=None, 
                   interv_i_coil=None, 
                   interp_steps=(900,1100), 
@@ -116,15 +164,15 @@ def format_IcMatrix(data,
         Possibilities are all options that can be used in scipy.interpolate.griddata() 
         This setting is only used with interp=True.
     """
-    from itertools import groupby
 
     I_coils = data[:,0]
     I_terms = data[:,1]
-    I_crits = data[:,2]
+    I_crits = data[:,2:]
 
     if repair is None:
         grouped_Icoils = np.array([len(list(y)) for _,y in groupby(I_coils)])
         _, I_coil_nums  = np.unique(I_coils, return_counts=True)
+        
         if grouped_Icoils[0] == I_coil_nums[0]:
             # creating bigger array
             x_dim = len(I_coil_nums)
@@ -134,11 +182,12 @@ def format_IcMatrix(data,
             
             I_coils_larger = np.empty((x_dim,y_dim))
             I_terms_larger = np.empty((x_dim,y_dim))
-            I_crits_larger = np.full((x_dim,y_dim), np.nan)
+            I_crits_larger = np.full((x_dim,y_dim, I_crits.shape[1]), np.nan)
             
             I_coils_larger.flat[:len(I_coils)] = I_coils
             I_terms_larger.flat[:len(I_terms)] = I_terms
-            I_crits_larger.flat[:len(I_crits)] = I_crits
+            for i in range(I_crits.shape[1]):
+                I_crits_larger[:,:,i].flat[:len(I_crits)] = I_crits[:,i]
             
             # replace last row coils and terms with known ones
             I_coils_larger[-1,:] = I_coils_larger[-1,0]
@@ -152,6 +201,7 @@ def format_IcMatrix(data,
             I_crits = np.ma.masked_equal(I_crits_larger, np.nan)
       
         # check that all groups have same length
+        # this part is basically deprecated
         elif (grouped_Icoils[:-1] != grouped_Icoils[0]).any():
             # get index where the groups change
             idx = np.where(grouped_Icoils[:-1] != grouped_Icoils[0])[0]
@@ -176,11 +226,18 @@ def format_IcMatrix(data,
 
 
         # resort the data to make it consistent (reverse every second, because i_term was reversed)
+        I_coils[1::2,:] = I_coils[1::2,::-1]
         I_terms[1::2,:] = I_terms[1::2,::-1]
         I_crits[1::2,:] = I_crits[1::2,::-1]
 
     else:
-        shape, interval_coil, interval_term = repair
+        if len(repair) == 2:
+            shape = repair
+            interval_coil = (np.min(I_coils), np.max(I_coils))
+            interval_term = (np.min(I_terms), np.max(I_terms))
+        else:
+            shape, interval_coil, interval_term = repair
+        
         # repair I_coil
         # replace empty coil data with coils
         I_coils = np.reshape(I_coils, shape)
@@ -211,14 +268,16 @@ def format_IcMatrix(data,
         # put this 1D thing on everything where I_terms = nan
         I_terms = np.where(np.isnan(I_terms), I_term_1D[np.newaxis,:] ,I_terms)
 
-        I_crits = np.reshape(I_crits, shape)
+        I_crits = np.reshape(I_crits, (*shape, I_crits.shape[1]))
         I_crits[1::2,:] = I_crits[1::2,::-1]
         I_crits = np.ma.masked_equal(I_crits, 0)
 
     # SI units
     I_coils *= scale_factor
     I_terms *= scale_factor
-    I_crits *= scale_factor
+    I_crits[:,:,0] *= scale_factor
+    if I_crits.shape[2] > 1:
+        I_crits[:,:,3:] *= voltage_scale_factor
 
     if interp:
             #cutting to correct size
@@ -267,7 +326,7 @@ def format_IcMatrix(data,
     
     return I_coils, I_terms, I_crits
 
-def combine_IcMatrix(ic_matrix_1, ic_matrix_2):
+def combine_IcMatrix_along_coil(ic_matrix_1, ic_matrix_2):
     """Combine two IcMatrices into one
     
     Only works if terminal sweep is not changed between them
@@ -285,19 +344,22 @@ def combine_IcMatrix(ic_matrix_1, ic_matrix_2):
     coils_2 = ic_matrix_2[0][:,0]
     
     # cut nan columns
-    # TODO add check for nan columns
     if coils_1[-1] < coils_2[-1]:
-        cut_nans = 1
-        coils_1 = coils_1[:-1]
-        ic_matrix_1 = (ic_matrix_1[0][:-1,:],
-                       ic_matrix_1[1][:-1,:],
-                       ic_matrix_1[2][:-1,:])
+        cut_nans = np.isnan(ic_matrix_1[2][-1, :]).any()
+        if cut_nans:
+            coils_1 = coils_1[:-1]
+            ic_matrix_1 = (ic_matrix_1[0][:-1, :],
+                           ic_matrix_1[1][:-1, :],
+                           ic_matrix_1[2][:-1, :])
+            cut_nans += 1
     else:
-        cut_nans = 1
-        coils_2 = coils_2[:-1]
-        ic_matrix_2 = (ic_matrix_2[0][:-1,:],
-                       ic_matrix_2[1][:-1,:],
-                       ic_matrix_2[2][:-1,:])
+        cut_nans = np.isnan(ic_matrix_2[2][-1, :]).any()
+        if cut_nans:
+            coils_2 = coils_2[:-1]
+            ic_matrix_2 = (ic_matrix_2[0][:-1,:],
+                           ic_matrix_2[1][:-1,:],
+                           ic_matrix_2[2][:-1,:])
+            cut_nans += 1
         
     # sort the coils as a combined array
     combined_coils = np.concatenate((coils_1, coils_2))
@@ -313,6 +375,55 @@ def combine_IcMatrix(ic_matrix_1, ic_matrix_2):
     new_crits = np.concatenate((ic_matrix_1[2], ic_matrix_2[2]))[sort_idxs,:]
     
     return new_coils, new_terms, new_crits 
+
+
+def combine_IcMatrix_along_term(ic_matrix_1, ic_matrix_2):
+    """Combine two IcMatrices into one
+    
+    Only works if coil sweep is not changed between them
+    and you do it after format_IcMatrix() has been applied
+    """
+    
+    shape_1 = ic_matrix_1[0].shape
+    shape_2 = ic_matrix_2[0].shape
+    
+    # determine if the coil sweep is the same
+    if shape_1[0] != shape_2[0]:
+        raise Exception("The coil sweep is not the same")
+    
+    terms_1 = ic_matrix_1[1][0,:]
+    terms_2 = ic_matrix_2[1][0,:]
+    
+    # cut nan columns
+    if terms_1[-1] < terms_2[-1]:
+        if np.isnan(ic_matrix_1[2][:,-1]).any():
+            terms_1 = terms_1[:-1]
+            ic_matrix_1 = (ic_matrix_1[0][:,:-1],
+                            ic_matrix_1[1][:,:-1],
+                            ic_matrix_1[2][:,:-1])
+            print('cutting')
+    else:
+        if np.isnan(ic_matrix_2[2][:,-1]).any():
+            terms_2 = terms_2[:-1]
+            ic_matrix_2 = (ic_matrix_2[0][:,:-1],
+                        ic_matrix_2[1][:,:-1],
+                        ic_matrix_2[2][:,:-1])
+            print('cutting')
+        
+    # sort the coils as a combined array
+    combined_terms = np.concatenate((terms_1, terms_2))
+    sort_idxs = np.argsort(combined_terms)
+    
+    # create placeholders for the new matrices
+    new_coils = np.empty((shape_1[0], shape_1[1]+shape_2[1]))
+    new_terms = np.empty((shape_1[0], shape_1[1]+shape_2[1]))
+    new_crits = np.empty((shape_1[0], shape_1[1]+shape_2[1]))
+
+    new_coils = np.concatenate((ic_matrix_1[0], ic_matrix_2[0]), axis=1)[:,sort_idxs]
+    new_terms = np.concatenate((ic_matrix_1[1], ic_matrix_2[1]), axis=1)[:,sort_idxs]
+    new_crits = np.concatenate((ic_matrix_1[2], ic_matrix_2[2]), axis=1)[:,sort_idxs]
+    
+    return new_coils, new_terms, new_crits
     
 
 def load_PhiMax(filepath, 
@@ -387,6 +498,8 @@ def plot_IcMatrix(I_coil, I_term, I_crit,
                   colorbar=True,
                   cmap='jet',
                   shading='nearest',
+                  Ic_data_index = 0,
+                  zlabel=None,
                   figsize=(5,4), 
                   show=False, close=True, tight_layout=False, save_loc=None,
                   transform_axis=(0, 0, 1, 1),
@@ -441,6 +554,9 @@ def plot_IcMatrix(I_coil, I_term, I_crit,
         Other options for pcolormesh().
     """
 
+    # we ignore other data contained in there
+    I_crit = I_crit[:,:,Ic_data_index]
+    
     if ax is None:
         if rotatable is None:
             _, ax = plt.subplots(figsize=figsize)
@@ -482,9 +598,17 @@ def plot_IcMatrix(I_coil, I_term, I_crit,
     if rotatable != 'vispy' and colorbar:
         cbar = plt.colorbar(heatmap)
         if crit_factor == 1:
-            cbar.set_label(r"$I_{\text{crit}}$ " + print_unit(num_2_si_factor(units[2])+r"\ampere"))
+            if zlabel == "voltage":
+                zlabel = r"$V_{\text{crit}}$"+ print_unit(num_2_si_factor(units[2])+r"\volt")
+            else:
+                zlabel= r"$I_{\text{crit}}$ " + print_unit(num_2_si_factor(units[2])+r"\ampere")
+            cbar.set_label(zlabel)
         else:
-            cbar.set_label(r"$i_{\text{crit}}$")
+            if zlabel == "voltage":
+                zlabel = r"$v_{\text{crit}}$"
+            else:
+                zlabel = r"$i_{\text{crit}}$"
+            cbar.set_label(zlabel)
 
     if coil_factor == 1:
         plt.xlabel(r"$I_{\text{coil}}$ " + print_unit(num_2_si_factor(units[0])+r"\ampere"))
@@ -513,6 +637,15 @@ def plot_IcMatrix(I_coil, I_term, I_crit,
         return ax, heatmap, cbar
     else:
         return ax
+    
+def get_icmatrix_file_name(volt_crit, voltage_name, offset_string="_offs_corr", adap_string="_adap", neg=False):
+    
+    volt_crit_string = f"{volt_crit*1e6:.1f}"
+    if volt_crit_string.endswith(".0"):
+        volt_crit_string = volt_crit_string[:-2]
+    ic_folder = fr"Ic(It2_Icoil)_crit+-{volt_crit_string}uV{offset_string}{adap_string}"
+    ic_file = Path(ic_folder)/fr"{neg}Ic{voltage_name}(It2_Icoil)_crit{neg}{volt_crit_string}uV{offset_string}{adap_string}.txt"
+    return ic_file
 
 def plot_IcMatrix_maxima(phi_max_data,
                          ax=None,
@@ -523,7 +656,7 @@ def plot_IcMatrix_maxima(phi_max_data,
                          crit_factor=1,
                          units=(1,1,1),
                          label="$\Phi^\mathrm{max}$",
-                         colors = ["dimgray", "darkgray", "white"],
+                         colors = ["black", "white", "darkgrey"],
                          show=False, close=True, tight_layout=False, save_loc=None,
                          transform_axis=(0, 0, 1, 1),
                          **scatter_kwargs):
@@ -592,9 +725,13 @@ def plot_IcMatrix_maxima(phi_max_data,
     return ax   
     
     
-def get_IcMatrix_maxima(I_coil, I_term, I_crit, 
+def get_IcMatrix_maxima(I_coil, I_term, I_c_data, 
                         max_algorithm=None, 
+                        demarcation=None,
                         manual=None):
+    
+    # we ignore other data contained in there
+    I_crit = I_c_data[:,:,0]
     
     match max_algorithm:
         case "simple":
@@ -673,46 +810,97 @@ def get_IcMatrix_maxima(I_coil, I_term, I_crit,
         case _:
             raise Exception("This algorithm for finding maxima in IcMatrix does not exist yet") 
 
-    coil_max = np.diag(I_coil[max_ind,:])
-    term_max = np.diag(I_term[max_ind,:])
-    crit_max = np.diag(I_crit[max_ind,:])
+    column_idcs = np.arange(I_coil.shape[1])
+    coil_max = I_coil[max_ind,column_idcs]
+    term_max = I_term[max_ind,column_idcs]
+    ic_data_max = I_c_data[max_ind,column_idcs,:]
     # if term is reversed, reverse all
     if term_max[0] > term_max[-1]:
         coil_max = coil_max[::-1]
         term_max = term_max[::-1]
-        crit_max = crit_max[::-1]
+        ic_data_max = ic_data_max[::-1,:]
     
+    # approximation of the volt_criterion
+    volt_crit = np.mean(np.abs(ic_data_max[np.where(ic_data_max[:,1] == 1)[0], 4]))
+    # rule out all points that are not eligible for CPR
+    condition = np.logical_and(np.abs(ic_data_max[:,5]) > volt_crit/2,
+                                   np.abs(ic_data_max[:,4]) > volt_crit/2)
+    # except it is near the demarcation line
+    condition[len(term_max)//7:-len(term_max)//7] = False
+    
+    # select the CPR regions
     types = np.zeros_like(coil_max)
     if manual is not None:
         bottom, demarcation, top = manual
+        if demarcation is not None:
+            demarcation = np.argmin(np.abs(term_max-demarcation))
+        else:
+            demarcation = np.argmin(coil_max)
+        if top is not None:
+            top = np.argmin(np.abs(term_max-top))
+        else:
+            top = np.where(condition == False)[0][-1]
+        if bottom is not None:
+            bottom = np.argmin(np.abs(term_max-bottom))
+        else:
+            bottom = np.where(condition == False)[0][0] 
+            
         types[bottom:demarcation] = 1
         types[demarcation:top] = 2
+    elif I_crit.shape[1] > 1:
+            
+        # TODO make this more general
+        volt_crit = np.mean(np.abs(ic_data_max[np.where(ic_data_max[:,1] == 1)[0], 4]))
+        # if V12 is resistive it is the CPR of JJ1
+        types = np.where(np.abs(ic_data_max[:,5]) > volt_crit/2, 
+                         1, types)
+        # if V23 is resistive it is the CPR of JJ2
+        types = np.where(np.abs(ic_data_max[:,4]) > volt_crit/2, 
+                         2, types)
+        # if both are resistive it is wrong
+        condition = np.logical_and(np.abs(ic_data_max[:,5]) > volt_crit/2,
+                                   np.abs(ic_data_max[:,4]) > volt_crit/2)
+        # except it is near the demarcation line
+        condition[len(types)//7:-len(types)//7] = False
+        types = np.where(condition, 
+                         0, types)
     
-    return np.row_stack((types,coil_max, term_max, crit_max))
+    return np.row_stack((types,coil_max, term_max, ic_data_max[:,0]))
 
 def calculate_CPR(phi_max_data,
                   asymmetry_factors,
                   beta_L,
                   mod_width=1,
+                  coil_offset=.0,
+                  ls = (1,1,1,1),
+                  mus = (0,0),
                   I_0=1):
     
-    # lower CPR of junction 1
+    """Get CPR of a 4-JJ SQUID
+
+    Returns:
+        _type_: _description_
+    """
+    
+    # lower CPR of junction 2
     lower_phimax_idxs = np.where(phi_max_data[0] == 1)
     upper_phimax_idxs = np.where(phi_max_data[0] == 2)
     
-    i_coil = phi_max_data[1,:]/mod_width
+    i_coil = (phi_max_data[1,:]+coil_offset)/mod_width
     i_term = phi_max_data[2,:]/I_0
     i_crit = phi_max_data[3,:]/I_0
     
     a1, a2, a3 = asymmetry_factors
-    l1, l2, l3, l4 = (1,1,1,1)
-    mu_1, mu_2 = (0,0)
+    # normalize ls
+    ls_norm = np.array(ls)/np.sum(ls)
+    l1, l2, l3, l4 = ls_norm
+    mu_1, mu_2 = mus
     
     # CPR of junction 1 (upper one)
     phi_bias = beta_L/2 * ((l1+l2-l3-l4)/2 * i_crit[upper_phimax_idxs] \
                             + (3*l2-l1-l3-l4)/4 * i_term[upper_phimax_idxs])
     
-    delta_1 = -2*np.pi*(i_coil[upper_phimax_idxs] + phi_bias)\
+    delta_1 = -2 * np.pi*(i_coil[upper_phimax_idxs] + phi_bias)\
               + np.pi*beta_L* i_term[upper_phimax_idxs]/4 + mu_1
     
     F1_a1_I0 = -i_term[upper_phimax_idxs]/a1 + a2/a1
@@ -751,6 +939,65 @@ def save_CPR(filepath, CPR_data, **kwargs):
                header="delta_1 F1_a1_I delta_2 F2_a2_I",
                comments="#")
     
+def get_modulation_peaks(x, y,
+                  smooth_data=True,
+                  start_peak = 5,
+                  end_peak = 5,
+                  plot_diagram=False,
+                  find_peak_params=dict(),#{'distance': 50, 'prominence': 5e-6},
+                  filter_params={'window_length': 51, 'polyorder': 3},):
+    """Get peaks or minimas of the current
+
+    Args:
+        x (_type_): _description_
+        y (_type_): _description_
+        smooth_data (bool, optional): _description_. Defaults to True.
+        start_peak (int, optional): _description_. Defaults to 5.
+        end_peak (int, optional): _description_. Defaults to 5.
+        plot_diagram (bool, optional): _description_. Defaults to False.
+        find_peak_params (_type_, optional): _description_. Defaults to dict().
+        filter_params (dict, optional): _description_. Defaults to {'window_length': 51, 'polyorder': 3}.
+
+    Returns:
+        _type_: _description_
+    """
+    
+    if smooth_data:
+        y_smooth = savgol_filter(y, **filter_params)
+    else:
+        y_smooth = y
+
+    peaks, _ = find_peaks(y_smooth, **find_peak_params)
+    
+    # remove start and end point, because the will most definitely not be real maxima
+    peaks = [peak for peak in peaks if peak >= start_peak or peak <= len(y_smooth)-end_peak-1]
+    if len(peaks) < 2:
+        # search for minima
+        peaks, _ = find_peaks(-y_smooth, **find_peak_params)
+        peaks = [peak for peak in peaks if peak >= start_peak or peak <= len(y_smooth)-end_peak-1]
+        
+    peak_x = x[peaks]
+        
+    if plot_diagram:
+        if smooth_data:
+            plt.plot(x,y)
+        plt.plot(x,y_smooth)
+        for peak in peaks:
+            print(peak, x[peak])
+            plt.axvline(x[peak])
+        plt.ylabel(r"x")
+        plt.xlabel(r"y")
+        plt.show()
+
+    return peaks, peak_x
+
+def get_mod_width(x, y, **modulation_peak_kwargs):
+    _, peak_x = get_modulation_peaks(x, y, **modulation_peak_kwargs)
+    return np.mean(np.diff(peak_x))
+
+def get_coil_offset(pos_data_0, neg_data_0):
+    raise NotImplementedError("This function is not implemented yet")
+    
 def plot_CPR(delta, F, 
              fmt="x",
              ax=None,
@@ -772,10 +1019,14 @@ def plot_CPR(delta, F,
 def plot_CPR_fit(fit_params, CPR_data, 
                  fit_func = None, 
                  ax=None,
+                 label=None,
                  show=False, close=True, tight_layout=False, save_loc=None,
                 transform_axis=(0, 0, 1, 1),
                 **plot_kwargs):
     
+    if ax is None:
+        _, ax = plt.subplots()
+        
     start = np.min(CPR_data[0])
     end = np.max(CPR_data[0])
     boundary = 0.5*(np.max(CPR_data[0]) - np.min(CPR_data[0]))
@@ -787,17 +1038,25 @@ def plot_CPR_fit(fit_params, CPR_data,
         CPR_fit_func = fit_func
     
     F = CPR_fit_func(delta, *fit_params)
-    plt.plot(delta, F,
-             label=f"Fit S={fit_params[1]:.2f} $\mu$={fit_params[0]:.2f}",
-             **plot_kwargs)
+    if label is None:
+        label = "Fit "+ print_name_value_unit(r'\ell', 'bridge', fit_params[1], round_digits=2)\
+                + f" $\mu$={fit_params[0]:.2f}"
+        if len(fit_params) > 2:
+            label += "\n" + print_name_value_unit(r'A', value=fit_params[2], round_digits=2)
     
-    plt.legend()
+    ax.plot(delta, F,
+             label=label,
+             **plot_kwargs)
+    ax.grid(which='major', linestyle='-', linewidth='0.5', color='lightgrey')
+    ax.legend(loc="upper left")
     
     plot_env(show=show, close=close, tight_layout=tight_layout, save_loc=save_loc, ax=ax, transform_axis=transform_axis)
 
+    return ax
+
 def fit_CPR(delta, F, fit_func=None, 
             p0=[0.2,0.2], 
-            bounds = ([-np.pi,-2], [np.pi, 2]),
+            bounds=([-np.pi,-2], [np.pi, 2]),
             **fit_kwargs):
     
     if fit_func is None:
@@ -810,13 +1069,20 @@ def fit_CPR(delta, F, fit_func=None,
     return popt, pcov
 
 def CPR_fit_function(N=100):
-    return lambda delta, mu, S: CPR_recursive(delta, mu, S, N=N)
+    return lambda delta, mu, l_bridge: CPR_recursive(delta, mu, l_bridge, A=1, N=N)
 
-def CPR_recursive(delta, mu, S, N=10):
+def CPR_fit_function_with_amplitude(N=100):
+    return lambda delta, mu, l_bridge, A: CPR_recursive(delta, mu, l_bridge, A=A, N=N)
+
+def CPR_recursive(delta, mu, l_bridge, A=1, N=10):
     if N == 0:
         return delta-mu
     else:
-        return np.sin(delta-mu-S*CPR_recursive(delta, mu, S, N=N-1))
+        return A*np.sin(delta-mu-l_bridge*CPR_recursive(delta=delta, 
+                                                      mu=mu, 
+                                                      l_bridge=l_bridge, 
+                                                      A=A, 
+                                                      N=N-1))
 
 def asymmetry_factors_IcMatrix(data, manual=None, I_0=None, mod_width=None, verbose=True):
     """
@@ -867,6 +1133,8 @@ def asymmetry_factors_IcMatrix(data, manual=None, I_0=None, mod_width=None, verb
 
     a1 = (a1_extend + a1_midpoint)*0.5 
     a2 = (a2_extend + a2_midpoint)*0.5 
+    # a1 = a1_extend
+    # a2 = a2_extend
     
     # a3 
     a3_up = upper_Phimax[3]-a2+upper_Phimax[2]
@@ -885,7 +1153,7 @@ def asymmetry_factors_IcMatrix(data, manual=None, I_0=None, mod_width=None, verb
         #test horizontal extend
         print("horizontal extend", np.max(lower_Phimax[1]) - np.min(lower_Phimax[1]))
         print()
-    print(f"a1 = {a1:.2f} a2 = {a2:.2f} a3 = {a3:.2f}")
+        print(f"a1 = {a1:.2f} a2 = {a2:.2f} a3 = {a3:.2f}")
     return a1, a2, a3
 
 def plot_IcIterm(I_coil, I_coils_form, I_terms_form, I_crits_form, 
@@ -1009,9 +1277,23 @@ def IcIcoil_from_IcMatrix(I_term,
                           I_coils_form, I_terms_form, I_crits_form,
                           coil_factor=1,
                           term_factor=1,
-                          crit_factor=1
+                          crit_factor=1,
+                          sort=True
                         ):
-    
+    """This searches for Ic(I_coil) for different terminal currents in IcMatrix
+
+    Args:
+        I_term (float or list or np.ndarray, optional): Terminal current(s) for which to find Ic(I_coil). If None, all terminal currents will be used. Defaults to None.
+        I_coils_form (np.ndarray): Array of coil currents corresponding to the IcMatrix.
+        I_terms_form (np.ndarray): Array of terminal currents corresponding to the IcMatrix.
+        I_crits_form (np.ndarray): Array of critical currents corresponding to the IcMatrix.
+        coil_factor (int, optional): Scaling factor for coil currents. Defaults to 1.
+        term_factor (int, optional): Scaling factor for terminal currents. Defaults to 1.
+        crit_factor (int, optional): Scaling factor for critical currents. Defaults to 1.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray, np.ndarray]: Tuple containing the coil currents, terminal currents, and critical currents for the specified terminal current(s).
+    """    
     if isinstance(I_term, (list, np.ndarray)):
         idxs = []
         for I_t in I_term:
@@ -1019,26 +1301,98 @@ def IcIcoil_from_IcMatrix(I_term,
             idxs.append(index)
             
         idxs = np.sort(idxs)
-        return I_coils_form[:,idxs]*coil_factor, I_terms_form[:,idxs]*term_factor, I_crits_form[:,idxs]*crit_factor,
+        if sort and len(idxs) > 1 and I_terms_form[0, idxs[0]] > I_terms_form[0, idxs[-1]]:
+            idxs = idxs[::-1]
+        return I_coils_form[:,idxs]*coil_factor, I_terms_form[:,idxs]*term_factor, I_crits_form[:,idxs,:]*crit_factor,
     
     elif I_term is None:
-       return I_coils_form*coil_factor, I_terms_form*term_factor, I_crits_form*crit_factor 
+       return I_coils_form*coil_factor, I_terms_form*term_factor, I_crits_form[:,:,0]*crit_factor 
         
     else:
         index = int(np.round(np.mean(np.argmin(np.abs(I_terms_form - I_term), axis=1)))) 
 
-        return I_coils_form[:,index]*coil_factor, I_terms_form[:,index]*crit_factor, I_crits_form[:,index]*coil_factor
+        return I_coils_form[:,index].reshape(-1,1)*coil_factor, I_terms_form[:,index].reshape(-1,1)*crit_factor, I_crits_form[:,index, :].reshape(-1,1,I_crits_form.shape[2])*coil_factor
 
 def save_IcIcoil(file_path, I_coil, I_term, I_crit, 
                  coil_factor=1,
                  term_factor=1,
                  crit_factor=1,):
+    """save IcMatrix as Ic(I_coil) for every I_term in one file. 
+        Use IcIcoil_from_IcMatrix to get just some terminal currents
+
+    Args:
+        file_path (str): The file path to save the Ic(I_coil) data.
+        I_coil (np.ndarray): IcMatrix coil current data.
+        I_term (np.ndarray): IcMatrix terminal current data.
+        I_crit (np.ndarray): IcMatrix critical current data.
+        coil_factor (int, optional): The scaling factor for coil currents. Defaults to 1.
+        term_factor (int, optional): The scaling factor for terminal currents. Defaults to 1.
+        crit_factor (int, optional): The scaling factor for critical currents. Defaults to 1.
+    """
     np.savetxt(file_path, np.column_stack((I_coil[:,0]*coil_factor, 
-                                           I_crit[:,:]*crit_factor)), 
+                                           I_crit[:,:,0]*crit_factor)), 
                header=r"I_coil\I_term "\
                    + " ".join(f"{i:.18e}" for i in np.mean(I_term*term_factor, axis=0))\
                    + "\n",
                comments="#")
+    
+def save_IcIcoils(ic_matrix_path,
+                coil_factor=1,
+                term_factor=1,
+                crit_factor=1,
+                delete=True):
+    """Does the same as save_IcIcoil but saves Ic(I_coil) for every I_term separately
+
+    Args:
+        ic_matrix_path (str): The path to the IC matrix file.
+        coil_factor (float, optional): A scaling factor for I_coil values. Defaults to 1.
+        term_factor (float, optional): A scaling factor for I_term values. Defaults to 1.
+        crit_factor (float, optional): A scaling factor for I_crit values. Defaults to 1.
+
+    Returns:
+        None
+    """
+    ic_matrix_path = Path(ic_matrix_path)
+    I_coil, I_term, I_crit = format_IcMatrix(load_IcMatrix(ic_matrix_path))
+    save_path = ic_matrix_path.parent/f"IcH_{ic_matrix_path.stem}"
+    save_path.mkdir(exist_ok=True)
+    # empty save_path directory
+    if delete:
+        for file in save_path.glob("IcH*.dat"):
+            file.unlink()
+    
+    for i in range(I_term.shape[1]):
+        np.savetxt(save_path/f"IcH_T2_{np.mean(I_term[:,i]*term_factor*1e6):.4f}_uA.dat", 
+                   np.column_stack((I_coil[:,i]*coil_factor, 
+                                    I_crit[:,i]*crit_factor)), 
+                #    header=r"I_coil I_crit", # headers dont work with GoldExi
+                #    comments="#",
+                   )
+        
+def save_IcIterms(ic_matrix_path,
+                  coil_factor=1,
+                  term_factor=1,
+                  crit_factor=1,
+                  delete=True):
+    """Does the same as save_IcIcoil but saves the Ic(I_term) for every I_coil seperately"""
+    
+    ic_matrix_path = Path(ic_matrix_path)
+    I_coil, I_term, I_crit = format_IcMatrix(load_IcMatrix(ic_matrix_path))
+    save_path = ic_matrix_path.parent/f"IcT2_{ic_matrix_path.stem}"
+    save_path.mkdir(exist_ok=True)
+    # empty save_path directory
+    if delete:
+        for file in save_path.glob("IcH*.dat"):
+            file.unlink()
+    
+    for i in range(I_coil.shape[0]):
+        np.savetxt(save_path/f"IcT2_C2_{np.mean(I_coil[i,:]*coil_factor*1e3):.4f}_mA.dat", 
+                   np.column_stack((I_term[i,:]*term_factor, 
+                                    I_crit[i,:]*crit_factor)), 
+                #    header=r"I_term I_crit", # headers dont work with GoldExi
+                #    comments="#",
+                   )
+    
 
 def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form, 
                  coil_factor=1,
@@ -1046,9 +1400,11 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
                  term_factor=1,
                  crit_factor=1, 
                  calculate_errors=False,
+                 coil_offset=.0,
                  units = (1,1,1),
                  ax=None,
                  figsize=(8,5),
+                 legend_suffix="",
                  title=r"$I_{\text{crit}}(H)$ @ ",
                  show=False, 
                  close=True, 
@@ -1080,6 +1436,8 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
         normalization of I_term
     crit_factor: double
         normalization of I_crit
+    coil_offset: double
+        offset for coil current in unit of coil_current
     ax: plt.axis()
         ax that is returned by plt.subplots() to enable multiple plots of IcH
     figsize: tuple(float, float)
@@ -1099,6 +1457,8 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
     transform_axis: tuple (x_shift, y_shift, x_scale, y_scale)
         Tuple that contains  x_shift, y_shift, x_scale, y_scale to transform axis
     """
+    I_crits_form = I_crits_form[:,:,0]
+    
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
     
@@ -1109,11 +1469,13 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
             index = int(np.round(np.mean(np.argmin(np.abs(I_terms_form - I_t), axis=1)))) 
             
             if calculate_errors:
-                label = rf"$({np.mean(I_terms_form[:,index])*term_factor/units[1]:.2f} \pm {np.std(I_terms_form[:,index])*term_factor/units[1]:.2f})\,$"
+                label = rf"$({np.mean(I_terms_form[:,index])*term_factor/units[1]:.2f} \pm {np.std(I_terms_form[:,index])*term_factor/units[1]:.2f})\,${legend_suffix}"
             else:
-                label = rf"\num[round-mode=places, round-precision=1]{{{np.mean(I_terms_form[:,index])*term_factor/units[1]:.2f}}}"
+                label = rf"\num[round-mode=places, round-precision=1]{{{np.mean(I_terms_form[:,index])*term_factor/units[1]:.2f}}}{legend_suffix}"
             
-            ax.plot(I_coils_form[:,index]*coil_factor/units[0], I_crits_form[:,index]*crit_factor/units[2], label=label, **plot_params)
+            ax.plot((I_coils_form[:,index]+coil_offset)*coil_factor/units[0], 
+                    I_crits_form[:,index]*crit_factor/units[2], 
+                    label=label, **plot_params)
 
         if term_factor != 1:
             leg = ax.legend(title=r"$i_{\text{term}}$ ", 
@@ -1137,7 +1499,7 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
             ax.set_title(title[:-3], pad=15)
     
     elif I_term is None:
-        ax.plot(I_coils_form*coil_factor/units[0], 
+        ax.plot((I_coils_form+coil_offset)*coil_factor/units[0], 
                 I_crits_form*crit_factor/units[2], 
                 **plot_params)
         
@@ -1150,13 +1512,14 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
         if calculate_errors:
             label = (r"$I_{\text{term}} = " + 
                 rf"({np.mean(I_terms_form[:,index])*term_factor/units[1]:.2f} \pm {np.std(I_terms_form[:,index])*term_factor/units[1]:.2f})\,$" + 
-                print_unit(num_2_si_factor(units[1])+r"\ampere", add_brackets=False))
+                print_unit(num_2_si_factor(units[1])+r"\ampere", add_brackets=False)) + legend_suffix
         else:
             label = (r"$I_{\text{term}} = " + 
                 rf"{np.mean(I_terms_form[:,index])*term_factor/units[1]:.2f} \,$" + 
-                print_unit(num_2_si_factor(units[1])+r"\ampere", add_brackets=False))
+                print_unit(num_2_si_factor(units[1])+r"\ampere", add_brackets=False)) + legend_suffix
     
-        ax.plot(I_coils_form[:,index]*coil_factor/units[0], I_crits_form[:,index]*crit_factor/units[2], **plot_params)
+        ax.plot((I_coils_form[:,index]+coil_offset)*coil_factor/units[0], 
+                I_crits_form[:,index]*crit_factor/units[2], **plot_params)
 
         if not (title == ""):
             ax.set_title(title + label, pad=15)
@@ -1200,6 +1563,8 @@ def plot_IV(filepath,
             offset_location=None,
             offset=None,
             legend=True,
+            xlim=None,
+            ylim=None,
             show=False, close=True, tight_layout=False, save_loc=None,
             transform_axis=(0,0,1,1),
             **plot_kwargs):
@@ -1249,13 +1614,14 @@ def plot_IV(filepath,
         offset = 0        
     
     if offset_location is not None:
-        files_generated = np.genfromtxt(filepath.parent/"files_generated.txt", dtype=str)
+        files_generated = np.genfromtxt(filepath.parent.parent/"files_generated.txt", dtype=str)
         file_index = np.where(files_generated == filepath.name)
-        offsets = np.genfromtxt(filepath.parent/"offset.txt")
+        offsets = np.genfromtxt(offset_location, delimiter="\t")
         offset = offsets[file_index].flatten()  
-        
     I = data[interval,0]
+    # subtract offset
     Vs = data[interval,1:] - np.nan_to_num(offset)
+    
     Vs = Vs[:,which_lines]
 
     if Vs.shape[1]>1:
@@ -1280,6 +1646,11 @@ def plot_IV(filepath,
         ax.legend()
     ax.set_xlabel(print_name_value_unit("V", unit=r"\milli\volt"))
     ax.set_ylabel(print_name_value_unit("I", "bias", unit=r"\micro\ampere"))
+    
+    if xlim is not None:
+        ax.set_xlim(xlim)
+    if ylim is not None:
+        ax.set_ylim(ylim)
 
     plot_env(show=show, 
         close=close, 
@@ -1290,20 +1661,20 @@ def plot_IV(filepath,
     
     return ax
 
-def load_files_generated(file_loc, files_generated="files_generated.txt"):
+def load_files_generated(main_dir, files_generated="files_generated.txt"):
     """
     load data from files_generated file and order it in a x b matrix
 
     Parameters:
     -----------
-    file_loc: pathlib.Path/str
-        file_location
+    main_dir: pathlib.Path/str
+        main_dir 
     files_generated: str
         name of files_generated file
     """
     
     regex = get_IV_regex()
-    numbers = np.fromregex(file_loc/files_generated, regex, [('coil_idx',float),('term_idx',float),
+    numbers = np.fromregex(main_dir/files_generated, regex, [('coil_idx',float),('term_idx',float),
                                                              ('coil', float),('term', float)])
     float_view = numbers.view((float, len(numbers.dtype.names)))
     
@@ -1347,10 +1718,12 @@ def extract_IV_name_data(file_name:str):
     return int(groups[0]), int(groups[1]), float(groups[2]), float(groups[3])
     
 
-def plot_max_IVs(data, file_loc:str|Path, 
+def plot_max_IVs(data, main_dir:str|Path, 
                  files_generated:str="files_generated.txt", 
                  start:int=0, 
                  save:str|Path=None,
+                 offsets = 0,
+                 video_dir:str|Path=None,
                  show:bool=True, close:bool=True, **plot_kwargs):
     """
     plot_max_IVs
@@ -1358,7 +1731,7 @@ def plot_max_IVs(data, file_loc:str|Path,
 
     data
         data from load_PhiMax
-    file_loc: str
+    main_dir: str
         file location of files_generated.
     files_generated: str
         name of files_generated file
@@ -1374,50 +1747,120 @@ def plot_max_IVs(data, file_loc:str|Path,
         whether to close the figure at the and
     """
 
-    file_loc = Path(file_loc)
-
-    IVs = load_files_generated(file_loc, files_generated=files_generated)
-    I_coils = data[1,start:]
-    I_terms = data[2,start:]
-
-    print("       coil      term")
-    for i, (I_coil, I_term) in enumerate(zip(I_coils, I_terms), start=start):
-        I_coil *= 1e6
-        I_term *= 1e6
-        print(i,": ", I_coil, I_term)
-        coil_index = np.argmin(np.abs(IVs[:,0,0]-I_coil))
-        term_index = np.argmin(np.abs(IVs[coil_index,:,1]-I_term))
+    main_dir = Path(main_dir)
         
-        I_term_real = IVs[coil_index,term_index,1]
-        print(I_term_real)
-        file = f"IV_with_coil_{str(round(I_coil, 4)).rstrip('0')}uA_term_{str(round(I_term_real, 4)).rstrip('0')}uA.dat"
+    data_loc = main_dir/"data"
+    IVs = load_files_generated(main_dir, files_generated=files_generated)
+    I_coils = data[1, start:]
+    I_terms = data[2, start:]
 
-        plot_IV(file_loc/file, close=False, **plot_kwargs)
-        title = f"{str(i).zfill(3)}_coil={I_coil:.1f}, term={I_term_real:.1f}"
-        plt.title(title)
+    def update(frame, ax, save=None, show=True, close=True):
+        ax.clear()
+        
+        
+        I_coil = I_coils[frame] * 1e6
+        I_term = I_terms[frame] * 1e6
+        coil_index = np.argmin(np.abs(IVs[:,0,0] - I_coil))
+        term_index = np.argmin(np.abs(IVs[coil_index,:,1] - I_term))
+        I_term_real = IVs[coil_index, term_index, 1]
+        # calculate leading indexes
+        index_coil = coil_index + 1
+        if index_coil % 2 == 0:
+            index_term = IVs.shape[1] - term_index
+        else:
+            index_term = term_index + 1
+        index_coil = f"{index_coil:0{int(np.log10(IVs.shape[0]))+1}}"    
+        index_term = f"{index_term:0{int(np.log10(IVs.shape[1]))+1}}"
+        # find by index 
+        file_list = [file for file in os.listdir(data_loc) if file.startswith(f"{index_coil}_{index_term}")]
+        if file_list:
+            file_name = file_list[0] # there should only be one file
+            print(file_name)
+        else:
+            # the old method of also including the numbers
+            # basically deprecated
+            I_coil_string = str(round(I_coil, 4)).rstrip('0')
+            if abs(I_term) < 1:
+                I_term_string = str(round(I_term_real, 5)).rstrip('0')
+            else:
+                I_term_string = str(round(I_term_real, 4)).rstrip('0')
+            print(frame,": ",index_coil, index_term, I_coil_string, I_term_string)
+            file_name = f"{index_coil}_{index_term}_IV_with_coil_{I_coil_string}uA_term_{I_term_string}uA"
+        
+        #plotting
+        title = f"Coil={I_coil:.1f}uA, Term={I_term_real:.1f}uA"
+        ax.set_title(title)
         if save is not None:
-            save = Path(save)
-            save.mkdir(parents=True, exist_ok=True)
-            file_name = f"{title}.png"
-            plt.savefig(save/file_name)
-        if show:
-            plt.show()
-        if close:
-            plt.close()
+            plot_IV(data_loc / file_name, 
+                    ax=ax, 
+                    close=False,
+                    show=False,
+                    offset_location=offsets,
+                    **plot_kwargs)  
+            save_path = Path(save)
+            save_path.mkdir(parents=True, exist_ok=True)
+            plt.savefig(save_path / f"{file_name}.png")
+            if show:
+                plt.show()
+            if close:
+                plt.close()
+        else:
+            # if save is none, the function already handles everything
+            plot_IV(data_loc / file_name, 
+                    ax=ax, 
+                    close=close, 
+                    offset_location=offsets,
+                    show=show, 
+                    **plot_kwargs)  
         
+
+    if video_dir is None:
+        for i in range(len(I_coils)):
+            fig, ax = plt.subplots()
+            update(i, ax, save=save, show=show, close=close)
+    else:
+        from matplotlib.animation import FuncAnimation, FFMpegWriter
+        fig, ax = plt.subplots()
+        anim = FuncAnimation(fig, update, fargs=(ax, None, False, False), frames=len(I_coils), repeat=False)
+        video_path = main_dir/video_dir
+        video_path.mkdir(parents=True, exist_ok=True)
+        FFwriter = FFMpegWriter(fps=10)
+        anim.save(video_path/"IVs_Phimax.mp4", writer=FFwriter)
+        plt.close()
 
 def generate_IcMatrix(main_dir, 
                       files_generated_file="files_generated.txt", 
-                      volt_criterion=1e-2, 
+                      volt_criterion=5e-6, 
                       offsets=0,
-                      volt_index=1,
+                      volt_indices=[1,2,3],
                       negative=True,
                       progressbar=True,
                       append=False,
-                      offset_method=("derivative=0", 5e-7, 0.1)):
+                      return_name_instead_of_data=True,
+                      offset_method=("derivative=0", 9e-7, 0.1)):
+    """Generate IcMatrix.
+
+    Args:
+        main_dir (str): The main directory of the Terra3 measurement.
+        files_generated_file (str, optional): The name of the file containing the list of generated files. Defaults to "files_generated.txt".
+        volt_criterion (float, optional): The voltage criterion for determining the critical current. Defaults to 5e-6 V.
+        offsets (float or int or str or Path, optional): The offset value(s) to be applied to the data. Defaults to 0.
+        volt_indices (int, optional): The index of the voltage column in the data. Defaults to 1.
+        negative (bool, optional): Whether to also extract negative critical currents. Defaults to True.
+        progressbar (bool, optional): Whether to display a progress bar. Defaults to True.
+        append (bool, optional): Whether to append the generated IcMatrix to existing data. Defaults to False.
+        offset_method (tuple, optional): The method and parameters for calculating the offset. Defaults to ("derivative=0", 5e-7, 0.1).
+
+    Raises:
+        ValueError: If volt_indices is 0.
+
+    Returns:
+        np.ndarray: The generated IcMatrix data.
+    """
     
-    if volt_index == 0:
-        raise ValueError("volt_index must be 1 or higher, because 0 is reserved for current index")
+    
+    if 0 in volt_indices:
+        raise ValueError("volt_indices must be 1 or higher, because 0 is reserved for current index")
     
     main_dir = Path(main_dir)
     data_dir = main_dir/"data"
@@ -1425,10 +1868,6 @@ def generate_IcMatrix(main_dir,
     files_generated = np.loadtxt(main_dir/files_generated_file, dtype=str)
     num_files = len(files_generated)
     file_data = load_files_generated(main_dir, files_generated_file)
-
-    # array to store i_coil; i_term; i_crit
-    output = np.full((file_data.shape[0]*file_data.shape[1],2), np.nan)
-    
     save_dir = main_dir/"analysis"/Path(files_generated_file).stem
     save_dir.mkdir(parents=True, exist_ok=True)
     
@@ -1436,71 +1875,101 @@ def generate_IcMatrix(main_dir,
     offsets_table = False
     offset_string = "_offs"
     if type(offsets) == str or type(offsets) == Path:
-        offsets = np.loadtxt(offsets, delimiter=";")
+        offsets = np.loadtxt(main_dir/offsets, delimiter="\t")
         offsets_table = True
+        offset_start_index = num_files
     elif type(offsets) == float or type(offsets) == int:
         if offsets == 0:
             offset_string = ""
         offsets = np.full(num_files, offsets)
         offsets_table = True
+        offset_start_index = num_files
     else:
-        offsets = np.zeros(num_files)
+        # if offset is detected during the ic matrix generation
+        offsets = np.zeros((num_files, len(volt_indices)))
+        if (save_dir/f"offsets.txt").exists():
+            load_offset = np.loadtxt(save_dir/f"offsets.txt", delimiter="\t")*1e-3
+            if len(load_offset.shape) == 1:
+                offsets[:len(load_offset)] = load_offset.reshape(-1, 1)
+            else:
+                offsets[:len(load_offset)] = load_offset[:, [v-1 for v in volt_indices]]
+            offset_start_index = len(load_offset)
+        else:
+            offset_start_index = 0
+
     
+    # array to store i_coil; i_term; i_crit
+    output = np.full((file_data.shape[0]*file_data.shape[1],2,3), np.nan)
     # get previous IcMatrix
-    volt_string = "13"
-    if volt_index == 2:
-        volt_string = "23"
-    if volt_index == 3:
-        volt_string = "12"
+    ic_folder = save_dir/f"Ic(Icoil_It2)_{volt_criterion*1e6:.1f}uV{offset_string}"
+    ic_folder.mkdir(parents=True, exist_ok=True)
     
-    ic_pos_file = save_dir/f"Ic{volt_string}(Icoil_It2)_{volt_criterion*1e6:.1f}uV{offset_string}.txt"
-    ic_neg_file = save_dir/f"-Ic{volt_string}(Icoil_It2)_{volt_criterion*1e6:.1f}uV{offset_string}.txt"
-    if append and ic_pos_file.exists() and ic_neg_file.exists():
-        ic_s_pos = load_IcMatrix(ic_pos_file)[:,2]*1e-6
-        ic_s_neg = load_IcMatrix(ic_neg_file)[:,2]*1e-6
-        start_index = ic_s_pos.shape[0]
-        output[:start_index, 0] = ic_s_pos
-        output[:start_index, 1] = ic_s_neg
-        if offset_string != "":
-            load_offset = np.loadtxt(save_dir/f"offsets.txt", delimiter=";")
-            offsets[:len(load_offset)] = load_offset
-    else:
-        start_index = 0
-    
-    if progressbar:    
-        printProgressBar(0, num_files-start_index, prefix = 'Progress:', suffix = 'Complete', length = 50)
-    for i, file in enumerate(files_generated[start_index:], start=start_index):
-        # load data
-        data = load_IV(data_dir/file)    
-    
-        if not offsets_table:
-            offsets[i] = get_offset(data[:,volt_index], 
-                                    method=offset_method)
+    # iterate over voltages
+    for volt_index in volt_indices[::-1]:
         
-        crit_index = get_critical_current_idx(data[:,0], 
-                                              data[:,volt_index], 
-                                              volt_criterion, 
-                                              offset=offsets[i])
-        if crit_index is not None:
-            output[i, 0] = data[crit_index, 0]
+        volt_string = "13"
+        if volt_index == 2:
+            volt_string = "23"
+        if volt_index == 3:
+            volt_string = "12"
+        print(f"Generating IcMatrix for V{volt_string}")
         
-        if negative:
-            crit_neg_index = get_critical_current_idx(data[:,0], 
-                                              data[:,volt_index], 
-                                              volt_criterion, 
-                                              negative=True,
-                                              offset=offsets[i])
-            if crit_neg_index is not None:
-                output[i, 1] = data[crit_neg_index, 0]
+        ic_pos_file = ic_folder/f"Ic{volt_string}(Icoil_It2)_{volt_criterion*1e6:.1f}uV{offset_string}.txt"
+        ic_neg_file = ic_folder/f"-Ic{volt_string}(Icoil_It2)_{volt_criterion*1e6:.1f}uV{offset_string}.txt"
+        if append and ic_pos_file.exists() and ic_neg_file.exists():
+            ic_s_pos = load_IcMatrix(ic_pos_file)[:,2]*1e-6
+            start_index = ic_s_pos.shape[0]
+            if negative:
+                ic_s_neg = load_IcMatrix(ic_neg_file)[:,2]*1e-6
+                start_index = min(start_index, ic_s_neg.shape[0])
+                output[:start_index, 1, volt_index-1] = ic_s_neg[:start_index]
+                
+            output[:start_index, 0, volt_index-1] = ic_s_pos[:start_index]
+        else:
+            start_index = 0
+            
+        start_index = min(start_index, offset_start_index)   
         
-        if progressbar and i%10 == 0:    
-            printProgressBar(i-start_index + 1, num_files-start_index, prefix = 'Progress:', suffix = 'Complete', length = 50)
-    
-    ic_data = np.column_stack((file_data.reshape(-1,2)[:num_files], output[:num_files]*1e6))
-    save_IcMatrix(ic_pos_file, ic_data, delimiter=";")
+        if progressbar:    
+            printProgressBar(0, num_files-start_index, prefix = 'Progress:', suffix = 'Complete', length = 50)
+        for i, file in enumerate(files_generated[start_index:], start=start_index):
+            # load data
+            IV = load_IV(data_dir/file)    
+        
+            if not offsets_table:
+                offsets[i, volt_index-1] = get_offset(IV[:,volt_index], 
+                                        method=offset_method)
+            
+            crit_index = get_critical_current_idx(IV[:,0], 
+                                                IV[:,volt_index], 
+                                                volt_criterion, 
+                                                offset=offsets[i, volt_index-1])
+            if crit_index is not None:
+                output[i, 0, volt_index-1] = IV[crit_index, 0]
+            
+            if negative:
+                crit_neg_index = get_critical_current_idx(IV[:,0], 
+                                                IV[:,volt_index], 
+                                                volt_criterion, 
+                                                negative=True,
+                                                offset=offsets[i, volt_index-1])
+                if crit_neg_index is not None:
+                    output[i, 1, volt_index-1] = IV[crit_neg_index, 0]
+                
+            if progressbar and i%10 == 0:    
+                printProgressBar(i-start_index + 1, num_files-start_index, prefix = 'Progress:', suffix = 'Complete', length = 50)
+        
+        ic_data = np.column_stack((file_data.reshape(-1,2)[:num_files], output[:num_files,:, volt_index-1]*1e6))
+        
+        save_IcMatrix(ic_pos_file, ic_data, delimiter=";")
+        
     if offset_string != "":
-        np.savetxt(save_dir/f"offsets.txt", offsets, delimiter=";")
-    return ic_data, offsets
+        np.savetxt(save_dir/f"offsets.txt", offsets*1e3, delimiter="\t")
+        
+    if return_name_instead_of_data:
+        return ic_pos_file
+    else:
+        return ic_data, offsets
 
 def load_IV(file_path):
     data = np.loadtxt(file_path)
@@ -1508,41 +1977,44 @@ def load_IV(file_path):
     data[:,1:] = data[:,1:]*1e-3
     return data
 
-
-
 def live_icmatrix_from_file(main_dir, 
                             files_generated,
                             ic_matrix_location, 
                             volt_criterion, 
                             offset=None,
-                            volt_index=1,
-                            use_old_file=False,
+                            volt_index=[1],
+                            append=False,
                             update_interval=5,
+                            offset_method=("derivative=0", 5e-7, 0.1),
+                            negative=False,
                             **plotting_kwargs):
     
     if volt_index == 0:
         raise ValueError("volt_index must be 1 or higher, because 0 is reserved for current index")
-        
+    
+    volt_string = "13"
+    if volt_index == 2:
+        volt_string = "23"
+    if volt_index == 3:
+        volt_string = "12"  
+    
+    offset_string = "_offs"
+    if offset == 0:
+        offset_string = ""  
+    
     # loads files that havent been loaded yet and gets critical current and offset
     # and then plots it live
     main_dir = Path(main_dir)
-    list_of_files = np.loadtxt(main_dir/files_generated, dtype=str)
-    ic_matrix_file = main_dir/ic_matrix_location/f"Ic_{volt_criterion*1e6:.1f}uV.txt"
-    ic_matrix_file.parent.mkdir(parents=True, exist_ok=True)
-    if use_old_file:
-        append=ic_matrix_file
-    else:
-        append=""
+    ic_matrix_file = main_dir/ic_matrix_location/f"Ic{volt_string}(Icoil_It2)_{volt_criterion*1e6:.1f}uV{offset_string}.txt"
+    
     data, _ = generate_IcMatrix(main_dir, 
                                 files_generated, 
                                 volt_criterion, 
                                 volt_index=volt_index,
                                 offsets=offset,
-                                append=append)
-    
-    save_IcMatrix(ic_matrix_file, 
-                data,
-                delimiter=";")
+                                negative=negative,
+                                append=append,
+                                offset_method=offset_method,)
 
          
     data_form = format_IcMatrix(data)
@@ -1568,24 +2040,16 @@ def live_icmatrix_from_file(main_dir,
         if end-start > update_interval and curr_mod_time != prev_mod_time:
             start = perf_counter()
             # load new files
-            list_of_files_new = np.loadtxt(main_dir/files_generated, dtype=str)
-            new_files = list_of_files_new[len(list_of_files):]
-            list_of_files = list_of_files_new
             
-            for file in new_files:
-                print(file)
-                IV = load_IV(main_dir/"data"/file)
-                
-                if offset is None:
-                    offset = get_offset(IV[:,1], method=("derivative=0", 1e-4, 0.1))
-                crit_idx = get_critical_current_idx(IV[:,0], IV[:,volt_index], 
-                                                    volt_criterion, 
-                                                    offset=offset)
-                crit_current = IV[crit_idx, 0]
-                _, _, coil, term = extract_IV_name_data(file)
-                
-                with open(ic_matrix_file, "ab") as f:
-                    np.savetxt(f, np.array([[coil, term, crit_current*1e6]]), delimiter=";")
+            data, _ = generate_IcMatrix(main_dir, 
+                            files_generated, 
+                            volt_criterion, 
+                            volt_index=volt_index,
+                            offsets=offset,
+                            negative=negative,
+                            append=append,
+                            progressbar=False,
+                            offset_method=offset_method,)
 
             coils, terms, crits = format_IcMatrix(load_IcMatrix(ic_matrix_file))
             

@@ -30,7 +30,7 @@ def print_unit(unit, add_tex=True, add_brackets=True, add_gap=False):
         output = r'$'+ output + r'$'
     return output
 
-def print_value_unit(no, unit=None, add_tex=True):
+def print_value_unit(value, unit=None, add_tex=True, round_digits=None):
     """
     outputs unit in siunitx form
     
@@ -42,11 +42,15 @@ def print_value_unit(no, unit=None, add_tex=True):
         siunitx string for unit. e.g. "\milli\ampere"
     add_tex: bool
         whether to put the whole thing in $$
+    round: None/int
+        round to this number of decimal places
     """
+    if round_digits is not None:
+        value = round(value, round_digits)
     if unit is None:
-        output = rf'\num{{{no}}}' 
+        output = rf'\num{{{value}}}' 
     else:
-        output = rf'\SI{{{no}}}{{{unit}}}' 
+        output = rf'\SI{{{value}}}{{{unit}}}' 
 
     if add_tex:
         output = '$'+ output + '$'
@@ -116,7 +120,11 @@ def tex_(main_word, sub=None, upright=True, add_tex=True):
         output = r'$'+ output + r'$'
     return output
 
-def print_name_value_unit(name="", sub=None, value=None, unit=None, add_tex=True, upright=True):
+def print_name_value_unit(name="", sub=None, 
+                          value=None, 
+                          round_digits=None,
+                          unit=None, 
+                          add_tex=True, upright=True):
     """
     print variable with name, value and unit. 
     without value, unit will be displayed in []
@@ -140,7 +148,9 @@ def print_name_value_unit(name="", sub=None, value=None, unit=None, add_tex=True
 
     output = tex_(name, sub=sub, add_tex=False, upright=upright) 
     if value is not None:
-        output += " = " + print_value_unit(value, unit, add_tex=False)
+        output += " = " + print_value_unit(value, unit, 
+                                           add_tex=False, 
+                                           round_digits=round_digits)
     elif unit is not None:
         output += print_unit(unit, add_tex=False, add_gap=True)
     if add_tex:
