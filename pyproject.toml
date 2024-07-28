@@ -12,7 +12,15 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
+dependencies = [
+    "numpy",
+    "scipy",
+    "matplotlib",
+    "pandas",
+    "vispy",
+    "pyqt5",
+]
 
 [build-system]
-requires = ["setuptools>=61.0", "numpy", "scipy", "matplotlib", "pandas", "vispy", "pyqt5"]
+requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
