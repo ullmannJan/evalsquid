@@ -1,11 +1,5 @@
 """
 This module contains helpful functions for khapaev simulations
-
-Methods
--------
-def extract_A_eff (data_path, var_param_file='var_param.txt', data_file='Simulations_pb_3.txt'):
-    extract the effective area from output_files of khapaev simulations with pb=3
-
 """
 
 import numpy as np
@@ -13,10 +7,12 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.patches import Polygon, Circle
 from re import search
-from subprocess import Popen
 from pathlib import Path
 from typing import Union
 from itertools import product
+import glob
+from datetime import datetime
+import re
 
 from .plotting import plot_env
 from .strings import print_name_value_unit, num_2_si_factor, tex_, print_unit
@@ -117,18 +113,33 @@ def load_H_file(file_path):
     
     return data.T
 
-def format_H_data(data, position_scale_factor=1e-6, 
-                  field_scale_factor=1e3, **kwargs):
+def format_H_data(data, 
+                  position_scale_factor:float = 1e-6, 
+                  field_scale_factor:float = 1e3, 
+                  spatial_sep:int = 2,
+                  **kwargs) -> np.ndarray:
+    """Format the data from the H file and reshape it to the correct shape
+
+    Args:
+        data (np.ndarray): The data from load_H_file
+        position_scale_factor (float, optional): Scaling for positions. Defaults to 1e-6.
+        field_scale_factor (float, optional): scaling for magnetic fields. Defaults to 1e3.
+        spatial_sep (int, optional): which columns are spatial and which are magnetic. 
+            This is important because .hpl-files have xy but .hpt-files have xyz coords. Defaults to 2.
+
+    Returns:
+        np.ndarray: reshaped data in 3xNxM shape
+    """
     x_unique = np.unique(data[0])
     y_unique = np.unique(data[1])
 
     # Reshape data[4] to match the grid shape
     data = data.reshape(len(data), len(y_unique), len(x_unique), order='F')
-    data[:2] *= position_scale_factor  # Convert to meter
-    data[2:] *= field_scale_factor  # Convert to A/m
+    data[:spatial_sep] *= position_scale_factor  # Convert to meter
+    data[spatial_sep:] *= field_scale_factor  # Convert to A/m
     return data
 
-def load_setup_file(file_name):
+def load_setup_file(file_name) -> dict:
     with open(file_name, "r") as file:
         lines = file.readlines()
         # get all lines that start will ell
@@ -155,11 +166,16 @@ def load_setup_file(file_name):
                     ell_command[i, j] = float(val)
                 except ValueError:
                     ell_command[i, j] = np.inf
+                    
+        output = dict(ell=ell_command)
             
-            
-        return ell_command
+        cond_lines = [re.split(r'\s+', line.strip())[1:] for line in lines if line.strip().startswith('cond')]
+        if cond_lines:
+            output["cond"] = np.array(cond_lines).astype(float)
 
-def extract_structure(ell_list, ax, **kwargs):
+        return output
+
+def extract_structure(ell_list, **kwargs):
     structures = np.unique(ell_list[:,0])
     
     polygons = []
@@ -188,11 +204,15 @@ def extract_structure(ell_list, ax, **kwargs):
     
     holes = ell_list[ell_list[:,1]==3][:,2:5]
     
-    for hole in holes:
-        ax.add_patch(Circle(hole[:2], hole[2], edgecolor='black', facecolor='none', alpha=0.5))
-    for polygon in polygons:
-        ax.add_patch(Polygon(polygon, closed=True, edgecolor='black', facecolor='none', alpha=0.5))
+    return polygons, holes
+
+def plot_structures(polygons, holes, ax=None, **kwargs):
     
+    if ax is not None:
+        for hole in holes:
+            ax.add_patch(Circle(hole[:2], hole[2], edgecolor='black', facecolor='none', alpha=0.5))
+        for polygon in polygons:
+            ax.add_patch(Polygon(polygon, closed=True, edgecolor='black', facecolor='none', alpha=0.5))
     
 def plot_H_field(x, y, z, ax=None, units=(1e-6,1e-6,1), 
                  show=False, close=True, tight_layout=False, save_loc=None,
@@ -322,8 +342,43 @@ def create_hpl_file(file_name:Union[str, Path], x_ranges:list[tuple], y_ranges:l
         
             line = f"{x_range[0]} {x_range[1]} {y_range[0]} {y_range[1]} {height} {steps_x} {steps_y}\n"
             file.write(line)
+            
+def create_hpt_file(file_name:Union[str, Path], 
+                    start_point:np.ndarray, 
+                    g_vector:np.ndarray, 
+                    h_vector:np.ndarray, 
+                    g_steps:tuple,
+                    h_steps:tuple):
+    """Returns hpl file with point in plane A: x = start_point + g_vector * x + h_vector * y
+
+    Args:
+        file_name (Union[str, Path]): file_name to save the hpt file
+        start_point (np.ndarray): origin of plane A
+        g_vector (np.ndarray): vector in one direction
+        h_vector (np.ndarray): vector in second direction
+        g_steps (tuple): _description_
+        h_steps (tuple): _description_
+    """
+    x_steps = np.linspace(*g_steps, endpoint=True)
+    y_steps = np.linspace(*h_steps, endpoint=True)
+    
+    points = start_point + np.outer(x_steps, g_vector)[:, None, :] + np.outer(y_steps, h_vector)[None, :, :]
+    points = points.reshape(-1, 3)
+    
+    np.savetxt(file_name, points, delimiter=' ', fmt="%f")
+    
+    return points
+    
 
 def read_out_file(fname: Union[str, Path]) -> dict:
+    """Returns important data of out-file in a dictionary
+
+    Args:
+        fname (Union[str, Path]): file_path to the out-file
+
+    Returns:
+        dict: Dictionary containing the inductance and other important data
+    """
     with open(fname, 'r') as file:
         if file.readline().strip():
             # pb 2 or 3 have content in first line
@@ -423,3 +478,126 @@ def read_inductance_pb23(fname: Union[str, Path]) -> list[list[float]]:
             L_values[(values[1], values[0])] = values[2]
     # We rely on the values being sorted; values[0] should be the maximum index.
     return [[L_values[(i+1, j+1)] for j in range(rows)] for i in range(cols)]
+
+
+def combine_coords(file_path, search_string: str = "*.txt", **kwargs):
+    
+    data = []
+    for file in glob.glob(str(file_path/search_string)):
+        print(file)
+        data.append(np.loadtxt(file, **kwargs))
+    return np.row_stack(data)
+
+def create_polyb_command(coords, nc=0, terminals=None):
+    """Create polyb command from coords
+
+    Args:
+        coords (np.ndarray): coordinates of points
+        nc (int, optional): number of conductors. Defaults to 0.
+        terminals (list, optional): terminals of conductors. Defaults to [None].
+
+    Returns:
+        list: polyb command
+    """
+    raise NotImplementedError("Not implemented yet")
+    polyb = ["polyb", nc]
+    if terminals is not None:
+        raise NotImplementedError("Terminals not implemented yet")
+    
+    polyb.extend(coords.flatten())
+    print(len(polyb))
+    return [polyb]
+
+def create_ell_hole(conductor_number, center, radius, hole_id, clockwise=False):
+    if clockwise:
+        orientation = -1
+    else:
+        orientation = 1
+    return [["ell", conductor_number, 3, center[0], center[1], radius, orientation, "h", hole_id]]
+
+def create_ell_command(coords, k:int = 0, form:int = 0, line_type: str = "", terminals=None) -> list[list]:
+    """Create ell commands from coords
+
+    Args:
+        coords (np.ndarray): coordinates of points
+        k (int, optional): index of conductor: Defaults to 0.
+        form (int, optional): form of conductor part (e.g. Straight, Arc, Circle, etc.). Defaults to 0.
+        line_type (str, optional): Type of Line. Defaults to "".
+
+    Returns:
+        list: list of ell commands
+    """
+    khapaev = []
+    coords = np.row_stack((coords, coords[0]))
+    step = 1
+    if line_type == "h":
+        step = 2
+    if terminals is not None:
+        raise NotImplementedError("Terminals not implemented yet")
+    for i, coord in enumerate(coords[:-1:step]):
+        if line_type == "h" or line_type == "t":
+            line = ["ell", k, form, coord[0], coord[1], coords[i+1][0], coords[i+1][1], line_type, terminals[i]]
+        else:
+            line = ["ell", k, form, coord[0], coord[1], coords[i+1][0], coords[i+1][1], line_type]
+        khapaev.append(line)
+        
+    
+    return khapaev
+
+def save_ell_commands(file_path, ell_commands):
+    with open(file_path, "w") as file:
+        for line in ell_commands:
+            file.write("\t".join(map(str, line)) + "\n")
+            
+def combine_ells(*ells_list):
+    """Combine ell commands and return as generator
+    """
+    for ells in ells_list:
+        for ell in ells:
+            yield ell
+
+def create_config_file(file_path, 
+                               cond:list[list], 
+                               pointinpatch:list[list], 
+                               pointinhole:list[list], 
+                               ells:list[list],
+                               pb = 0, nc = 1, 
+                               ah = .005, ahb = 0.005, 
+                               tol = 2e-7, 
+                               lmbd = .1, bn = 0 , grds = 1, 
+                               avg = "on",   
+                               ms = None,
+                               usetriangle = True,):
+    
+    Path(file_path).parent.mkdir(parents=True, exist_ok=True)
+    
+    with open(file_path, "w") as file:
+        lines = [f"REM {datetime.now()}\n"]
+        lines.append(f"nc = {nc}")
+        lines.append(f"pb = {pb}")
+        lines.append(f"ah = {ah}")
+        lines.append(f"ahb = {ahb}")
+        lines.append(f"tol = {tol}")
+        lines.append(f"lmbd = {lmbd}")
+        lines.append(f"bn = {bn}")
+        lines.append(f"grds = {grds}")
+        lines.append(f"avg = {avg}")
+        if usetriangle:
+            lines.append("usetriangle")
+        for pointinp in pointinpatch:
+            string = '\t'.join((map(str, pointinp)))
+            lines.append(f"pointinpatch\t{string}")
+        for pointinh in pointinhole:
+            string = '\t'.join((map(str, pointinh)))
+            lines.append(f"pointinhole\t{string}")
+        for con in cond:
+            string = '\t'.join((map(str, con)))
+            lines.append(f"cond\t{string}")
+        if ms is not None:
+            lines.append(f"ms{ms}")
+        lines.append("\n")
+        for line in ells:
+            lines.append("\t".join(map(str, line)))
+        
+        file.writelines(line + "\n" if line != "\n" else line for line in lines)
+
