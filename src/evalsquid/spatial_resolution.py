@@ -1,10 +1,12 @@
-from evalsquid.khapaev import load_H_file, format_H_data, create_hpt_file
 import numpy as np
 from pathlib import Path
 from typing import Union
 import glob
 from datetime import datetime
 import yaml
+
+from evalsquid.khapaev import load_H_file, format_H_data, create_hpt_file
+from evalsquid .constants import MU_0
 
 
 def amplitude_modulation(array:np.ndarray, minimum_index:int, shift:bool=False) -> float:
@@ -121,7 +123,7 @@ def tilted_cantilever(angle:float, distance:float,
 
     Args:
         angle (float): angle in radians
-        distance (float): distance in um
+        distance (float): distance in um of plane to (0,0,0) of cantilever coordinate system
         file_path (Union[str, Path]): path to save the file
         g_steps (tuple): interval and number of steps in the g direction in um
         h_steps (tuple): interval and number of steps in the h direction in um
@@ -136,6 +138,7 @@ def tilted_cantilever(angle:float, distance:float,
     # vector perpendicular to tilt axis to define plane
     h_vector = np.array([0, np.cos(angle), -np.sin(angle)])
 
+    file_path.mkdir(exist_ok=True, parents=True)
     file_name = file_path/f"{file_prefix}_{np.rad2deg(angle):1g}°_d={distance:3g}um.hpt"
     create_hpt_file(file_name, start_point, 
                         g_vector, h_vector, 
@@ -205,16 +208,35 @@ def load_meta_data(file_path:Union[str, Path]):
         
     return meta_data
 
-def coupling_factor(h_field, dipole_moment):
+def coupling_factor(h_field, dipole_moment_unit_vector, current=1e-3):
     """calculate the coupling factor between a magnetic field and a dipole moment
 
     Args:
         h_field (np.ndarray): magnetic field in T (x,y,z)
-        dipole_moment (np.ndarray): dipole moment in A*m^2
-        distance (float): distance in m
+        dipole_moment_unit_vector (np.ndarray): dipole moment in A*m^2
+        current (float, optional): current in A. Defaults to 1e-3. (1 mA is unitary in khapaev)
 
     Returns:
         float: coupling factor in Hz
     """
 
-    return  np.tensordot(h_field, dipole_moment, axes=(0, 0))
+    return  -np.tensordot(h_field * MU_0 / current, 
+                         dipole_moment_unit_vector, 
+                         axes=(0, 0))
+    
+def dipole_field(coords, dipole_moment=np.array([0, 0, 1])):
+    """calculate the dipole field of a dipole moment at a certain position
+
+    Args:
+        coords (np.ndarray): coordinates in m (x,y,z)
+        dipole_moment (float, optional): dipole moment in A*m^2. Defaults to 1e-3.
+
+    Returns:
+        np.ndarray: magnetic field in T (x,y,z)
+    """
+    
+    r = np.linalg.norm(coords, axis=2)
+    term1 = 3 * coords * (np.dot(coords, dipole_moment) / r**5)[:,:,None]
+    term2 = dipole_moment[None,None,:] / (r**3)[:,:,None]
+    
+    return MU_0 / (4 * np.pi) * (term1 - term2)

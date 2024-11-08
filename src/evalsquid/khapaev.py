@@ -105,11 +105,19 @@ def extract_inductance (data_path, var_param_file='var_param.txt', data_file='Si
 
     return df, units
 
-def load_H_file(file_path):
+def load_H_file(file_path, 
+                delimiter=" ", 
+                missing_values='*', 
+                filling_values=np.nan, 
+                **kwargs):
     """
     load the data from a file that contains the magnetic field and the inductance
     """
-    data = np.genfromtxt(file_path, delimiter=" ", missing_values='*', filling_values=np.nan)
+    data = np.genfromtxt(file_path, 
+                         delimiter=delimiter, 
+                         missing_values=missing_values, 
+                         filling_values=filling_values, 
+                         **kwargs)
     
     return data.T
 
@@ -118,7 +126,8 @@ def format_H_data(data,
                   field_scale_factor:float = 1e3, 
                   spatial_sep:int = 2,
                   **kwargs) -> np.ndarray:
-    """Format the data from the H file and reshape it to the correct shape
+    """Format the data from the H file and reshape it to the correct shape.
+    Default scaling for SI units
 
     Args:
         data (np.ndarray): The data from load_H_file
@@ -128,7 +137,7 @@ def format_H_data(data,
             This is important because .hpl-files have xy but .hpt-files have xyz coords. Defaults to 2.
 
     Returns:
-        np.ndarray: reshaped data in 3xNxM shape
+        np.ndarray: reshaped data in len(data)xNxM shape
     """
     x_unique = np.unique(data[0])
     y_unique = np.unique(data[1])
@@ -139,7 +148,15 @@ def format_H_data(data,
     data[spatial_sep:] *= field_scale_factor  # Convert to A/m
     return data
 
-def load_setup_file(file_name) -> dict:
+def load_setup_file(file_name:str|Path) -> dict:
+    """loads khapaev setup file and returns the data as dictionary
+
+    Args:
+        file_name (str|Path): path to setup file
+
+    Returns:
+        dict: dictionary with the data from the setup file
+    """
     with open(file_name, "r") as file:
         lines = file.readlines()
         # get all lines that start will ell
@@ -172,6 +189,20 @@ def load_setup_file(file_name) -> dict:
         cond_lines = [re.split(r'\s+', line.strip())[1:] for line in lines if line.strip().startswith('cond')]
         if cond_lines:
             output["cond"] = np.array(cond_lines).astype(float)
+            
+        # get line that contains ah
+        keywords = ["ah", "ahb", "bn", "lmbd", "grds", "avg", "ms", "tol"]
+        def read_keyword(keyword):
+            poss = [line.split("=")[-1].strip() for line in lines if line.strip().startswith(keyword)]
+            if poss:
+                # only turn to float if possible
+                if poss[-1].replace(".", "").isdigit():
+                    return float(poss[-1])
+                return poss[-1]
+            return None
+        
+        for keyword in keywords:
+            output[keyword] = read_keyword(keyword)
 
         return output
 
@@ -217,21 +248,26 @@ def plot_structures(polygons, holes, ax=None, **kwargs):
 def plot_H_field(x, y, z, ax=None, units=(1e-6,1e-6,1), 
                  show=False, close=True, tight_layout=False, save_loc=None,
                  transform_axis=(0, 0, 1, 1),
+                 xlabel=("x", r"\meter"),
+                 ylabel=("y", r"\meter"),
+                 zlabel=("H", r"\ampere \per \meter"),
                  **kwargs):
 
     if ax is None:
         fig, ax = plt.subplots()
+        
     
     # Plot heatmap
     c = ax.pcolormesh(x/units[0], 
                       y/units[1], 
                       z/units[2], 
-                      shading='auto',**kwargs)
+                      shading='auto',
+                      **kwargs)
     cbar = plt.colorbar(c, ax=ax)  # To show the color scale
     
-    ax.set_xlabel(print_name_value_unit("x", unit=num_2_si_factor(units[0])+r'\meter'))
-    ax.set_ylabel(print_name_value_unit("y", unit=num_2_si_factor(units[1])+r'\meter'))
-    cbar.set_label(print_name_value_unit("H", unit=num_2_si_factor(units[2])+r'\ampere \per \meter'))
+    ax.set_xlabel(print_name_value_unit(xlabel[0], unit=num_2_si_factor(units[0])+xlabel[1]))
+    ax.set_ylabel(print_name_value_unit(ylabel[0], unit=num_2_si_factor(units[1])+ylabel[1]))
+    cbar.set_label(print_name_value_unit(zlabel[0], unit=num_2_si_factor(units[2])+zlabel[1]))
     
     plot_env(show=show, 
         close=close, 
@@ -239,7 +275,7 @@ def plot_H_field(x, y, z, ax=None, units=(1e-6,1e-6,1),
         save_loc=save_loc, 
         ax=ax, 
         transform_axis=transform_axis)
-    return ax
+    return ax, cbar
 
 
 def plot_slice_x(slice_values, x, y, z, 
@@ -515,7 +551,7 @@ def create_ell_hole(conductor_number, center, radius, hole_id, clockwise=False):
         orientation = 1
     return [["ell", conductor_number, 3, center[0], center[1], radius, orientation, "h", hole_id]]
 
-def create_ell_command(coords, k:int = 0, form:int = 0, line_type: str = "", terminals=None) -> list[list]:
+def create_ell_command(coords, k:int = 0, forms:int|list[int] = 0, line_types: str = "", ids=None) -> list[list]:
     """Create ell commands from coords
 
     Args:
@@ -528,19 +564,35 @@ def create_ell_command(coords, k:int = 0, form:int = 0, line_type: str = "", ter
         list: list of ell commands
     """
     khapaev = []
+    if isinstance(forms, int):
+        forms = np.full(len(coords), forms)
+    # check if ids is integer
+    if isinstance(ids, int):
+        ids = np.full(len(forms), ids)
+    if isinstance(line_types, str):
+        line_types = [line_types]*len(coords)
     coords = np.row_stack((coords, coords[0]))
-    step = 1
-    if line_type == "h":
-        step = 2
-    if terminals is not None:
-        raise NotImplementedError("Terminals not implemented yet")
-    for i, coord in enumerate(coords[:-1:step]):
-        if line_type == "h" or line_type == "t":
-            line = ["ell", k, form, coord[0], coord[1], coords[i+1][0], coords[i+1][1], line_type, terminals[i]]
-        else:
-            line = ["ell", k, form, coord[0], coord[1], coords[i+1][0], coords[i+1][1], line_type]
-        khapaev.append(line)
+
+    for i, form in enumerate(forms):
+        match form:
+            case 0:
+                # g1, g2 = coords[i]
+                line = ["ell", k, form, *coords[i], *coords[i+1]]
+            case 1:
+                # g1, g2, g3, g4, g5 = coords[i]
+                line = ["ell", k, form, *coords[i]]
+            case 2:
+                # g1, g2, g3, g4 = coords[i]
+                line = ["ell", k, form, *coords[i], *coords[i+1]]
+            case 3:
+                # g1, g2, g3, g4 = coords[i]
+                line = ["ell", k, form, *coords[i], *coords[i+1]]
         
+        if line_types[i] == "h" or line_types[i] == "t":
+            line.append(line_types[i])
+            line.append(ids[i]) 
+        
+        khapaev.append(line)       
     
     return khapaev
 
@@ -550,25 +602,49 @@ def save_ell_commands(file_path, ell_commands):
             file.write("\t".join(map(str, line)) + "\n")
             
 def combine_ells(*ells_list):
-    """Combine ell commands and return as generator
+    """Combine ell commands and return as list
     """
+    output = []
     for ells in ells_list:
         for ell in ells:
-            yield ell
+            output.append(ell)
+    return output
 
-def create_config_file(file_path, 
-                               cond:list[list], 
-                               pointinpatch:list[list], 
-                               pointinhole:list[list], 
-                               ells:list[list],
-                               pb = 0, nc = 1, 
-                               ah = .005, ahb = 0.005, 
-                               tol = 2e-7, 
-                               lmbd = .1, bn = 0 , grds = 1, 
-                               avg = "on",   
-                               ms = None,
-                               usetriangle = True,):
-    
+def create_config_file(file_path:str|Path, 
+                        cond:list[list], 
+                        pointinpatch:list[list], 
+                        pointinhole:list[list], 
+                        ells:list[list],
+                        pb = 0, nc = 1, 
+                        ah = .005, ahb = 0.005, 
+                        tol = 2e-7, 
+                        lmbd = .1, bn = 0 , grds = 1, 
+                        avg = "on",   
+                        ms = None,
+                        hc:list[list[int]]=[],
+                        usetriangle = True,):
+    """Create a config file for khapaev simulations
+
+    Args:
+        file_path (str|Path): file_path to save the config file
+        cond (list[list]): thickness of layers (cond command)
+        pointinpatch (list[list]): points in patch (pointinpatch command)
+        pointinhole (list[list]): points in hole (pointinhole command)
+        ells (list[list]): ell coords
+        pb (int, optional): problem type. Defaults to 0.
+        nc (int, optional): number of conductor. Defaults to 1.
+        ah (float, optional): grid size. Defaults to .005.
+        ahb (float, optional): grid size of magnetic field. Defaults to 0.005.
+        tol (_type_, optional): numerical tolerance. Defaults to 2e-7.
+        lmbd (float, optional): london penetration depth. Defaults to .1.
+        bn (int, optional): external magnetic field (depends on problem type). Defaults to 0.
+        grds (int, optional): unit conversion factor. Defaults to 1.
+        avg (str, optional): whether to average over layers. Defaults to "on".
+        ms (_type_, optional): _description_. Defaults to None.
+        hc (list[list[int]], optional): _description_. Defaults to [].
+        usetriangle (bool, optional): efficient triangle calculation for mesh. Defaults to True.
+    """
+
     Path(file_path).parent.mkdir(parents=True, exist_ok=True)
     
     with open(file_path, "w") as file:
@@ -593,8 +669,11 @@ def create_config_file(file_path,
         for con in cond:
             string = '\t'.join((map(str, con)))
             lines.append(f"cond\t{string}")
+        for h in hc:
+            string = '\t'.join((map(str, h)))
+            lines.append(f"hc\t{string}")
         if ms is not None:
-            lines.append(f"ms{ms}")
+            lines.append(f"ms\t{ms}")
         lines.append("\n")
         for line in ells:
             lines.append("\t".join(map(str, line)))

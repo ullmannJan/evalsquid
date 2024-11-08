@@ -21,6 +21,8 @@ def plot_env(show=False,
              tight_layout=False, 
              save_loc=None, 
              ax=None, 
+             grid=False,
+             grid_opacity=(0.5, 0.1),
              transform_axis=None):
     """
     a short wrapper to make it easier to plot special things often used
@@ -53,6 +55,13 @@ def plot_env(show=False,
         plt.show()
     if close:
         plt.close()
+    if grid:
+        if ax is not None:
+            ax.grid(which='major', alpha=grid_opacity[0])
+            ax.grid(which='minor', alpha=grid_opacity[1])
+        else:
+            plt.grid(which='major', alpha=grid_opacity[0])
+            plt.grid(which='minor', alpha=grid_opacity[1])
 
 
 def rotate_legend_entries(ax, n=1):

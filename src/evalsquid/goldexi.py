@@ -194,8 +194,8 @@ def plot_IcH(I_coils, I_crits,
     else:
         plt.xlabel(print_name_value_unit("B", unit=num_2_si_factor(units[0])+r"\tesla"))
     if second_coil_factor is not None:
-        f = lambda x: x/coil_factor*second_coil_factor
-        g = lambda x: x/coil_factor/second_coil_factor
+        f = lambda x: x/coil_factor*second_coil_factor*units[0]
+        g = lambda x: x/coil_factor/second_coil_factor*units[0]
         ax2 = ax.secondary_xaxis("top", functions=(f,g), zorder=1)
         ax2.set_xlabel(print_name_value_unit("\phi", "a"), va='bottom')
         ax.tick_params(top=False, which='both')
@@ -324,6 +324,12 @@ def find_peaks_in_IcH(I_coils, I_crits,
         I_crits_smooth = savgol_filter(I_crits, **filter_params)
     else:
         I_crits_smooth = I_crits
+        
+    if plot_diagram:
+        plt.plot(I_coils,I_crits)
+        plt.plot(I_coils,I_crits_smooth)
+        plt.ylabel(r"I\_crit [A]")
+        plt.xlabel(r"I\_coil [A]")
 
     if '+' in swp and '-' in swp:
           
@@ -331,7 +337,9 @@ def find_peaks_in_IcH(I_coils, I_crits,
         peaks_one_way, _ = find_peaks(one_way[start_peak:len(one_way)-end_peak-1], **find_peak_params)
         peaks_other_way, _ = find_peaks(other_way[end_peak:len(other_way)-start_peak-1], **find_peak_params)
         
-        assert len(peaks_one_way) == len(peaks_other_way), "the amount of peaks is not the same in both directions"
+        if len(peaks_one_way) != len(peaks_other_way):
+            plt.show()
+            raise ValueError("the amount of peaks is not the same in both directions")
         peak_currs = [I_coils[peaks_one_way], I_coils[len(one_way)+peaks_other_way]]
         peaks = np.append(peaks_one_way, len(one_way)+peaks_other_way)
         
@@ -343,13 +351,9 @@ def find_peaks_in_IcH(I_coils, I_crits,
         peak_currs = I_coils[peaks]
 
     if plot_diagram:
-        plt.plot(I_coils,I_crits)
-        plt.plot(I_coils,I_crits_smooth)
         for peak in peaks:
             print(peak, I_coils[peak])
             plt.axvline(I_coils[peak])
-        plt.ylabel(r"I\_crit [A]")
-        plt.xlabel(r"I\_coil [A]")
         plt.show()
 
     return peaks, peak_currs
@@ -422,7 +426,7 @@ def load_V_phi(file_name,
                regex='NameOfCurve\d+=.+\(I_H=([+-]?\d+(?:\.\d+)*) (|m|µ|n|p)A\)', 
                **load_kwargs):
     """
-    get average distance between peaks in goldexi IcH assuming sweep up-down
+    load data from goldexi .dat file and .ini file
 
     Parameters
     ----------
@@ -437,6 +441,15 @@ def load_V_phi(file_name,
         default 'NameOfCurve\d+=.+\(I_H=([+-]?\d+(?:\.\d+)*) (|m|µ|n|p)A\)' 
     **load_kwargs: 
         options to np.loadtxt() 
+        
+    Returns
+    ----------
+    I_coils: np.array
+        coil currents
+    V_s: np.array
+        voltages
+    I_var: np.array
+        variable currents
     """
 
     file_path_dat = Path(file_name)
@@ -452,13 +465,20 @@ def load_V_phi(file_name,
 
     I_var = extract_I_from_goldexi_ini(file_path_ini, regex)
     
+    if I_coils.shape[1] != V_s.shape[1]:
+        raise ValueError("I_coils and V_s have different lengths")
+    if I_coils.shape[1] != len(I_var) and (I_coils[:,-1] == 0).all() and (V_s[:,-1] == 0).all():
+        I_coils = I_coils[:,:-1]
+        V_s = V_s[:,:-1]
+        print("I_var and I_coils have different lengths, but last row of I_coils and V_s is zero")
+    
     return I_coils, V_s, I_var 
 
 def plot_V_phi(I_coils, V_s, I_var, 
                ax=None, 
                coil_factor=1, 
                second_coil_factor=None,
-               which_lines=slice(0,-1), 
+               which_lines=slice(0,None), 
                which_voltage='V13',
                units=(1, 1, 1),
                max_indices=None, 
@@ -743,7 +763,7 @@ def V_phi_analysis(I_coils, V_s, I_var,
             max_coil_idx1 = np.argmin(np.abs(I_coils[:int(len(I_coils)/2)]-interv_i_coil[1]), axis=0)[0]
             min_coil_idx2 = int(len(I_coils)/2) + np.argmin(np.abs(I_coils[int(len(I_coils)/2):]-interv_i_coil[1]), axis=0)[0]
             max_coil_idx2 =int(len(I_coils)/2) + np.argmin(np.abs(I_coils[int(len(I_coils)/2):]-interv_i_coil[0]), axis=0)[0]
-
+            
             I_coils = np.concatenate((I_coils[min_coil_idx1:max_coil_idx1, which_lines], 
                                      I_coils[min_coil_idx2:max_coil_idx2, which_lines]))
             V_s = np.concatenate((V_s[min_coil_idx1:max_coil_idx1, which_lines],
@@ -777,6 +797,7 @@ def V_phi_analysis(I_coils, V_s, I_var,
                                                       which_lines=range(I_coils.shape[1]),
                                                       plot_diagram=plot_diagram,
                                                       **mod_width_kwargs)
+        print(mod_width)
         mod_width = np.mean(mod_width)
     # find steepest points
     max_deriv_indices = np.argmax(V_deriv_smooth, axis=0)
