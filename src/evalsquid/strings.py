@@ -30,6 +30,7 @@ def print_unit(unit, add_tex=True, add_brackets=True, add_gap=False):
         output = r'$'+ output + r'$'
     return output
 
+
 def print_value_unit(value, unit=None, add_tex=True, round_digits=None):
     """
     outputs unit in siunitx form
@@ -122,8 +123,8 @@ def tex_(main_word, sub=None, upright=True, add_tex=True):
 
 def print_name_value_unit(name="", sub=None, 
                           value=None, 
-                          round_digits=None,
                           unit=None, 
+                          round_digits=None,
                           add_tex=True, upright=True):
     """
     print variable with name, value and unit. 
@@ -139,7 +140,7 @@ def print_name_value_unit(name="", sub=None,
     value: None/num
         value of variable
     unit: None/str
-        unit of variable
+        unit of variable as in siunitx
     add_tex: bool
         add $ at beginning and end
     upright: bool
@@ -156,6 +157,7 @@ def print_name_value_unit(name="", sub=None,
     if add_tex:
         output = r'$'+ output + r'$'
     return output
+pnvu = print_name_value_unit
 
 def tex_boxed(input, remove_tex=True, add_tex=False):
     """

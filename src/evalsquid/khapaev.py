@@ -5,7 +5,7 @@ This module contains helpful functions for khapaev simulations
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from matplotlib.patches import Polygon, Circle
+from matplotlib.patches import Polygon, Circle, Ellipse
 from re import search
 from pathlib import Path
 from typing import Union
@@ -109,6 +109,7 @@ def load_H_file(file_path,
                 delimiter=" ", 
                 missing_values='*', 
                 filling_values=np.nan, 
+                usecols = range(6),
                 **kwargs):
     """
     load the data from a file that contains the magnetic field and the inductance
@@ -116,7 +117,8 @@ def load_H_file(file_path,
     data = np.genfromtxt(file_path, 
                          delimiter=delimiter, 
                          missing_values=missing_values, 
-                         filling_values=filling_values, 
+                         filling_values=filling_values,
+                         usecols=usecols,
                          **kwargs)
     
     return data.T
@@ -143,7 +145,7 @@ def format_H_data(data,
     y_unique = np.unique(data[1])
 
     # Reshape data[4] to match the grid shape
-    data = data.reshape(len(data), len(y_unique), len(x_unique), order='F')
+    data = data.reshape(len(data), len(y_unique), len(x_unique), order='F', **kwargs)
     data[:spatial_sep] *= position_scale_factor  # Convert to meter
     data[spatial_sep:] *= field_scale_factor  # Convert to A/m
     return data
@@ -203,6 +205,9 @@ def load_setup_file(file_name:str|Path) -> dict:
         
         for keyword in keywords:
             output[keyword] = read_keyword(keyword)
+            
+        # add the file content as string
+        output["file_content"] = lines
 
         return output
 
@@ -222,14 +227,23 @@ def extract_structure(ell_list, **kwargs):
         line_ends = structure[:,6:8]
         # get the column of letters
         vertices_flat = line_ends[:,0]
-        # Filter out NaNs and Infs
+        # Filter out NaNs and Infs, thereby detecting arcs
         vertices_filtered = ~np.isinf(vertices_flat) & ~np.isnan(vertices_flat)
         # Reshape the filtered vertices into (-1, 2). This assumes that the filtered list length is even.
         vertices = []
         for i in range(len(vertices_filtered)):
             vertices.append(line_starts[i])
             if vertices_filtered[i]:
-                vertices.append(line_mids[i])
+                # arc
+                mid = line_starts[i] + 0.5*(line_ends[i]-line_starts[i])
+                mid2front = line_mids[i]-mid
+                n=4
+                for j in range(-n+1,n):
+                    angle = -np.pi/2/n*j
+                    rotmat = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+                    rotated = rotmat@mid2front
+                    vertices.append(mid + rotated)
+                # vertices.append(line_mids[i])
                 
         polygons.append(vertices)                
     
@@ -237,37 +251,113 @@ def extract_structure(ell_list, **kwargs):
     
     return polygons, holes
 
-def plot_structures(polygons, holes, ax=None, **kwargs):
+def plot_structures(polygons, holes, ax=None, unit:float=1, shift=[0, 0], 
+                    facecolor_hole='none',
+                    angle=0,
+                    mirror=False,
+                    alpha_hole=1, **kwargs):
+    """Plot the structures and holes
+
+    Args:
+        polygons (_type_): output of extract_structure
+        holes (_type_): output of extract_structure
+        ax (_type_, optional): matplotlib.Axis. Defaults to None.
+        unit (float, optional): scale_factor. Defaults to 1.
+        angle (float, optional): rotation angle in degrees. Defaults to 0.
+        shift (list, optional): shifting vector. Defaults to [0, 0].
+        facecolor_hole (_type_, optional): face color of the whole. Defaults to 'none'.
+    """
+    
+    shift = np.array(shift)
     
     if ax is not None:
-        for hole in holes:
-            ax.add_patch(Circle(hole[:2], hole[2], edgecolor='black', facecolor='none', alpha=0.5))
         for polygon in polygons:
-            ax.add_patch(Polygon(polygon, closed=True, edgecolor='black', facecolor='none', alpha=0.5))
-    
+            scaled_polygon = np.array(polygon)/unit-shift
+            scaled_polygon[:,1] *= np.cos(np.deg2rad(angle))
+            if mirror:
+                scaled_polygon[:,0] *= -1
+            ax.add_patch(Polygon(scaled_polygon, closed=True, **kwargs))
+        
+        kwargs.pop("facecolor", None)
+        for hole in holes:
+            # ax.add_patch(Circle(hole[:2]/unit-shift, hole[2]/unit, facecolor=facecolor_hole, **kwargs))
+            ax.add_patch(Ellipse((hole[:2]/unit-shift)*-1 if mirror else hole[:2]/unit-shift, 
+                                2*hole[2]/unit, 
+                                2*hole[2]/unit*np.cos(np.deg2rad(angle)),
+                                facecolor=facecolor_hole, **kwargs))
+            
 def plot_H_field(x, y, z, ax=None, units=(1e-6,1e-6,1), 
                  show=False, close=True, tight_layout=False, save_loc=None,
                  transform_axis=(0, 0, 1, 1),
                  xlabel=("x", r"\meter"),
                  ylabel=("y", r"\meter"),
                  zlabel=("H", r"\ampere \per \meter"),
+                 cbar=True,
+                 contour=False,
+                 levels=20,
+                 colorbar_loc='right',
                  **kwargs):
+    """plot the magnetic field from khapaev simulations
+
+    Args:
+        x (np.ndarray): x-coordinates
+        y (np.ndarray): y-coordinates
+        z (np.ndarray): z-values
+        ax (_type_, optional): plt.Axis. Defaults to None.
+        units (tuple, optional): scaling factors of the axis. Defaults to (1e-6,1e-6,1).
+        show (bool, optional): plot_env variable. Defaults to False.
+        close (bool, optional): plot_env variable. Defaults to True.
+        tight_layout (bool, optional): plot_env variable. Defaults to False.
+        save_loc (_type_, optional): plot_env variable. Defaults to None.
+        transform_axis (tuple, optional): _desplot_env variablecription_. Defaults to (0, 0, 1, 1).
+        xlabel (tuple, optional): x labels. Defaults to ("x", r"\meter").
+        ylabel (tuple, optional): y labels. Defaults to ("y", r"\meter").
+        zlabel (tuple, optional): z labels. Defaults to ("H", r"\ampere \per \meter").
+        cbar (bool, optional): whether to plot the colorbar. Defaults to True.
+        contour (bool, optional): whether to use plt.pcolormesh or plt.contourf. Defaults to False.
+        levels (int, optional): levels of contour plot. Only usable with contour=True. Defaults to 20.
+        colorbar_loc (str, optional): _description_. Defaults to 'right'.
+
+    Returns:
+        tuple: plt.Axis, plt.Colorbar
+    """
 
     if ax is None:
-        fig, ax = plt.subplots()
+        _, ax = plt.subplots()
         
     
     # Plot heatmap
-    c = ax.pcolormesh(x/units[0], 
-                      y/units[1], 
-                      z/units[2], 
-                      shading='auto',
-                      **kwargs)
-    cbar = plt.colorbar(c, ax=ax)  # To show the color scale
+    if contour:
+        c = ax.contourf(x/units[0], 
+                        y/units[1], 
+                        z/units[2], 
+                        levels=levels,
+                        shading='auto',
+                        **kwargs)
+    else:
+        c = ax.pcolormesh(x/units[0], 
+                        y/units[1], 
+                        z/units[2], 
+                        shading='auto',
+                        **kwargs)
     
-    ax.set_xlabel(print_name_value_unit(xlabel[0], unit=num_2_si_factor(units[0])+xlabel[1]))
-    ax.set_ylabel(print_name_value_unit(ylabel[0], unit=num_2_si_factor(units[1])+ylabel[1]))
-    cbar.set_label(print_name_value_unit(zlabel[0], unit=num_2_si_factor(units[2])+zlabel[1]))
+    if cbar:
+        cbar = plt.colorbar(c, ax=ax, location=colorbar_loc)  # To show the color scale
+        plot_env(ax=cbar.ax,
+                 transform_axis=transform_axis,
+                 close=False)
+                 
+    
+    if xlabel is not None:
+        ax.set_xlabel(print_name_value_unit(xlabel[0], unit=num_2_si_factor(units[0])+xlabel[1]))
+    if ylabel is not None:
+        ax.set_ylabel(print_name_value_unit(ylabel[0], unit=num_2_si_factor(units[1])+ylabel[1]))
+    if zlabel is not None and cbar:
+        if isinstance(zlabel, tuple):
+            cbar.set_label(print_name_value_unit(zlabel[0], unit=num_2_si_factor(units[2])+zlabel[1]))
+        else:
+            cbar.set_label(zlabel)
+    
     
     plot_env(show=show, 
         close=close, 
@@ -303,7 +393,7 @@ def plot_slice_x(slice_values, x, y, z,
            
             ax.plot((x[:,index]+x_offset)*x_factor/units[0], 
                     z[:,index]*z_factor/units[2], 
-                    label=label, **plot_params)
+                    **plot_params)
 
         if y_factor != 1:
             leg = ax.legend(title=r"$i_{\text{term}}$ ", 
@@ -544,12 +634,18 @@ def create_polyb_command(coords, nc=0, terminals=None):
     print(len(polyb))
     return [polyb]
 
-def create_ell_hole(conductor_number, center, radius, hole_id, clockwise=False):
+def create_ell_hole(conductor_number, center, radius, hole_id, **kwargs):
+    ell = create_ell_circle(conductor_number, center, radius, **kwargs)[0]
+    ell.append("h")
+    ell.append(hole_id)
+    return [ell]
+
+def create_ell_circle(conductor_number, center, radius, clockwise=False):
     if clockwise:
         orientation = -1
     else:
         orientation = 1
-    return [["ell", conductor_number, 3, center[0], center[1], radius, orientation, "h", hole_id]]
+    return [["ell", conductor_number, 3, center[0], center[1], radius, orientation]]
 
 def create_ell_command(coords, k:int = 0, forms:int|list[int] = 0, line_types: str = "", ids=None) -> list[list]:
     """Create ell commands from coords
@@ -571,22 +667,22 @@ def create_ell_command(coords, k:int = 0, forms:int|list[int] = 0, line_types: s
         ids = np.full(len(forms), ids)
     if isinstance(line_types, str):
         line_types = [line_types]*len(coords)
-    coords = np.row_stack((coords, coords[0]))
+    coords = [*coords, coords[0]]
 
     for i, form in enumerate(forms):
         match form:
             case 0:
                 # g1, g2 = coords[i]
-                line = ["ell", k, form, *coords[i], *coords[i+1]]
+                line = ["ell", k, form, *coords[i], *coords[i+1][:2]]
             case 1:
                 # g1, g2, g3, g4, g5 = coords[i]
                 line = ["ell", k, form, *coords[i]]
             case 2:
                 # g1, g2, g3, g4 = coords[i]
-                line = ["ell", k, form, *coords[i], *coords[i+1]]
+                line = ["ell", k, form, *coords[i], *coords[i+1][:2]]
             case 3:
                 # g1, g2, g3, g4 = coords[i]
-                line = ["ell", k, form, *coords[i], *coords[i+1]]
+                line = ["ell", k, form, *coords[i]]
         
         if line_types[i] == "h" or line_types[i] == "t":
             line.append(line_types[i])
@@ -679,4 +775,3 @@ def create_config_file(file_path:str|Path,
             lines.append("\t".join(map(str, line)))
         
         file.writelines(line + "\n" if line != "\n" else line for line in lines)
-

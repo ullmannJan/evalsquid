@@ -21,7 +21,7 @@ from scipy.interpolate import griddata
 
 
 
-from evalsquid.strings import print_unit, print_name_value_unit, tex_, num_2_si_factor
+from evalsquid.strings import print_unit, print_name_value_unit, tex_, num_2_si_factor, print_value_unit
 from evalsquid.plotting import plot_env
 from evalsquid.physics import get_critical_current_idx, get_offset
 from evalsquid.utils import printProgressBar
@@ -113,8 +113,12 @@ def load_V_phi(data_dir:str|Path,
 def plot_V_phi(data_dir, 
                plot_sweep = '+',
                coil_factor = 1,
+               ax=None,
+               units=(1e-6, 1e-3, 1e-6),
+               figsize=(5,3),
+               transform_axis=(0,0,1,1), show=False, close=True, tight_layout=False, save_loc=None, grid=True,
                which_lines=slice(0, None),
-               **plotenv_kw):
+               **plot_kwargs):
     """
     plot V(phi) data that is exported by the V(phi)-tab of IcMate3
     
@@ -129,20 +133,36 @@ def plot_V_phi(data_dir,
     which_lines: slice()/list/array/int
         which lines to plot
     """
+    if ax is None:
+        _, ax = plt.subplots(figsize=figsize)
+    
     files = [f for f in data_dir.iterdir() if f.is_file()][which_lines]
+    I_vars = []
+    I_consts = []
     for file in files:
         found = re.findall(r'[+-]?\d*[.]?\d+', file.name)
+        I_vars.append(float(found[-1]))
+        I_consts.append(float(found[1]))
         swp = re.search(r'swp[+-]', file.name).group()
         
         a = np.loadtxt(file)
         if swp[-1] in plot_sweep:    
-            plt.plot(a[:,0]*1e-3*coil_factor, a[:,2], label= f"{found[-1]} {swp}")
-
-    plt.title(print_name_value_unit("I", found[0], found[1], r"\micro\ampere"))
-    plt.xlabel(r"$I_{\text{coil}}$ "+ print_unit(r"\milli \ampere"))
-    plt.ylabel(r"$V$ "+ print_unit(r"\milli \volt"))
-    plt.legend(loc='center left', bbox_to_anchor=(1, 0.5))
-    plot_env(**plotenv_kw)
+            ax.plot(a[:,0]*1e-6*coil_factor/units[0], a[:,2]*1e-3/units[2], label= f"{found[-1]} {swp}", **plot_kwargs)
+    
+    current_type = "bias" if found[0] == "1" else "term"
+    plt.title("$" +  print_value_unit(np.min(I_vars), r"\micro\ampere", add_tex=False, round_digits=2) + 
+              "< I_\mathrm{bias} <" + print_value_unit(np.max(I_vars), r"\micro\ampere", add_tex=False, round_digits=2) 
+              + "$ with $" + print_name_value_unit("I", sub=current_type, value=np.mean(I_consts), unit=r"\micro\ampere", add_tex=False, round_digits=2) + "$",
+              fontsize=11)
+    if coil_factor != 1:
+        ax.set_xlabel(r"$B$ "+ print_unit(num_2_si_factor(units[0])+r"\tesla"))
+    else:
+        ax.set_xlabel(r"$I_{\text{coil}}$ "+ print_unit(num_2_si_factor(units[0])+r"\ampere"))
+    ax.set_ylabel(r"$V$ "+ print_unit(num_2_si_factor(units[2])+r"\volt"))
+    if len(I_vars) < 15:
+        ax.legend(loc='center left', bbox_to_anchor=(1, 0.5))
+    plot_env(ax=ax, transform_axis=transform_axis, show=show, grid=grid, close=close, tight_layout=tight_layout)
+    return ax
 
 def load_IcMatrix(file_path, delimiter=";", **kwargs) -> np.ndarray:
     return np.genfromtxt(file_path, delimiter=delimiter, **kwargs)
@@ -679,20 +699,25 @@ def plot_IcMatrix(I_coil, I_term, I_crit,
             cbar.set_label(zlabel)
 
     if coil_factor == 1:
-        plt.xlabel(r"$I_{\text{coil}}$ " + print_unit(num_2_si_factor(units[0])+r"\ampere"))
+        ax.set_xlabel(r"$I_{\text{coil}}$ " + print_unit(num_2_si_factor(units[0])+r"\ampere"))
     else:
-        plt.xlabel(r"$B$ " + print_unit(num_2_si_factor(units[0])+r"\tesla"))
+        ax.set_xlabel(r"$B$ " + print_unit(num_2_si_factor(units[0])+r"\tesla"))
     if second_coil_factor is not None:
         f = lambda x: x/coil_factor*second_coil_factor*units[0]
         g = lambda x: x/coil_factor/second_coil_factor*units[0]
         ax2 = ax.secondary_xaxis("top", functions=(f,g), zorder=1)
-        ax2.set_xlabel(print_name_value_unit("\phi", "a"), va='bottom')
+        ax2.set_xlabel(print_name_value_unit("\phi", "a", unit=r"\Phizero"), va='bottom')
         ax.tick_params(top=False, which='both')
         ax2.tick_params(axis="x", direction='in', which='both')
     if term_factor == 1:
-        plt.ylabel(r"$I_{\text{term}}$ " + print_unit(num_2_si_factor(units[1])+r"\ampere"))
+        ax.set_ylabel(r"$I_{\text{term}}$ " + print_unit(num_2_si_factor(units[1])+r"\ampere"))
     else:
-        plt.ylabel(r"$i_{\text{term}}$")
+        ax.set_ylabel(r"$i_{\text{term}}$")
+        
+    plot_env(close=False,
+             show=False,
+             ax = cbar.ax,
+             transform_axis=transform_axis,)
 
     plot_env(show=show, 
         close=close, 
@@ -1062,9 +1087,9 @@ def get_modulation_peaks(x, y,
         plt.plot(x,y_smooth)
         for peak in peaks:
             print(peak, x[peak])
-            plt.axvline(x[peak])
-        plt.ylabel(r"x")
-        plt.xlabel(r"y")
+            plt.axvline(x[peak], linestyle="--")
+        plt.ylabel(r"y")
+        plt.xlabel(r"x")
         plt.show()
 
     return peaks, peak_x
@@ -1079,7 +1104,7 @@ def get_coil_offset(pos_data_0, neg_data_0):
 def plot_CPR(delta, F, 
              fmt="x",
              ax=None,
-             show=False, close=True, tight_layout=False, save_loc=None,
+             show=False, close=True, tight_layout=False, save_loc=None, grid=False,
              transform_axis=(0, 0, 1, 1),
              xlabel=r"$\delta$",
              ylabel=r"$F_i / (a_i I_0)$",
@@ -1092,7 +1117,7 @@ def plot_CPR(delta, F,
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
     
-    plot_env(show=show, close=close, tight_layout=tight_layout, save_loc=save_loc, ax=ax, transform_axis=transform_axis)
+    plot_env(show=show, close=close, tight_layout=tight_layout, save_loc=save_loc, ax=ax, transform_axis=transform_axis, grid=grid)
     
     return ax
 
@@ -1100,7 +1125,7 @@ def plot_CPR_fit(fit_params, CPR_data,
                  fit_func = None, 
                  ax=None,
                  label=None,
-                 show=False, close=True, tight_layout=False, save_loc=None,
+                 show=False, close=True, tight_layout=False, save_loc=None, grid=True,
                 transform_axis=(0, 0, 1, 1),
                 **plot_kwargs):
     
@@ -1127,10 +1152,14 @@ def plot_CPR_fit(fit_params, CPR_data,
     ax.plot(delta, F,
              label=label,
              **plot_kwargs)
-    ax.grid(which='major', linestyle='-', linewidth='0.5', color='lightgrey')
     ax.legend(loc="upper left")
     
-    plot_env(show=show, close=close, tight_layout=tight_layout, save_loc=save_loc, ax=ax, transform_axis=transform_axis)
+    plot_env(show=show, close=close, 
+             tight_layout=tight_layout, 
+             save_loc=save_loc, 
+             ax=ax, 
+             transform_axis=transform_axis, 
+             grid=grid)
 
     return ax
 
@@ -1148,7 +1177,7 @@ def fit_CPR(delta, F, fit_func=None,
                            bounds=bounds, **fit_kwargs)
     return popt, pcov
 
-def CPR_fit_function(N=100):
+def CPR_fit_function(N=900):
     return lambda delta, mu, l_bridge: CPR_recursive(delta, mu, l_bridge, A=1, N=N)
 
 def CPR_fit_function_with_amplitude(N=100):
@@ -1233,7 +1262,7 @@ def asymmetry_factors_IcMatrix(data, manual=None, I_0=None, mod_width=None, verb
         #test horizontal extend
         print("horizontal extend", np.max(lower_Phimax[1]) - np.min(lower_Phimax[1]))
         print()
-        print(f"a1 = {a1:.2f} a2 = {a2:.2f} a3 = {a3:.2f}")
+        print(f"a1 = {a1:.4e} a2 = {a2:.4e} a3 = {a3:.4e}")
     return a1, a2, a3
 
 def plot_IcIterm(I_coil, I_coils_form, I_terms_form, I_crits_form, 
@@ -1282,6 +1311,8 @@ def plot_IcIterm(I_coil, I_coils_form, I_terms_form, I_crits_form,
     transform_axis: tuple (x_shift, y_shift, x_scale, y_scale)
         Tuple that contains  x_shift, y_shift, x_scale, y_scale to transform axis
     """
+    I_crits_form = I_crits_form[:,:,0]
+    
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
     if isinstance(I_coil, (list, np.ndarray)):
@@ -1489,6 +1520,8 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
                  show=False, 
                  close=True, 
                  tight_layout=False, 
+                 reverse_order=False,
+                 round_precision=2,
                  save_loc=None,
                  transform_axis=(-0.025,0, 0.9, 0.95),
                  **plot_params):
@@ -1551,7 +1584,7 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
             if calculate_errors:
                 label = rf"$({np.mean(I_terms_form[:,index])*term_factor/units[1]:.2f} \pm {np.std(I_terms_form[:,index])*term_factor/units[1]:.2f})\,${legend_suffix}"
             else:
-                label = rf"\num[round-mode=places, round-precision=1]{{{np.mean(I_terms_form[:,index])*term_factor/units[1]:.2f}}}{legend_suffix}"
+                label = rf"\num[round-mode=places, round-precision={round_precision}]{{{np.mean(I_terms_form[:,index])*term_factor/units[1]}}}{legend_suffix}"
             
             ax.plot((I_coils_form[:,index]+coil_offset)*coil_factor/units[0], 
                     I_crits_form[:,index]*crit_factor/units[2], 
@@ -1579,7 +1612,12 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
             ax.set_title(title[:-3], pad=15)
     
     elif I_term is None:
-        ax.plot((I_coils_form+coil_offset)*coil_factor/units[0], 
+        if reverse_order:
+            ax.plot((I_coils_form[:,::-1]+coil_offset)*coil_factor/units[0], 
+                I_crits_form[:,::-1]*crit_factor/units[2], 
+                **plot_params)
+        else:
+            ax.plot((I_coils_form+coil_offset)*coil_factor/units[0], 
                 I_crits_form*crit_factor/units[2], 
                 **plot_params)
         
@@ -1611,10 +1649,10 @@ def plot_IcIcoil(I_term, I_coils_form, I_terms_form, I_crits_form,
     else:
         ax.set_xlabel(r"$I_{\text{coil}}$ " + print_unit(num_2_si_factor(units[0])+r"\ampere"))
     if second_coil_factor is not None:
-        f = lambda x: x/coil_factor*second_coil_factor
-        g = lambda x: x/coil_factor/second_coil_factor
+        f = lambda x: x/coil_factor*second_coil_factor*units[0]
+        g = lambda x: x/coil_factor/second_coil_factor*units[0]
         ax2 = ax.secondary_xaxis("top", functions=(f,g), zorder=1)
-        ax2.set_xlabel(print_name_value_unit("\phi", "a"), va='bottom')
+        ax2.set_xlabel(print_name_value_unit("\phi", "a", unit="\Phizero"), va='bottom')
         ax.tick_params(top=False, which='both')
         ax2.tick_params(axis="x", direction='in', which='both')
     if crit_factor != 1:
@@ -1638,6 +1676,7 @@ def plot_IV(filepath,
             interval=slice(0,None),
             figsize=(4.2,3.15), 
             which_lines=slice(0, None),
+            units=(1e-3, 1e-6),
             label=["$V_{13}$", "$V_{23}$", "$V_{12}$"],
             invert_plotting_order=True,
             offset_location=None,
@@ -1698,11 +1737,11 @@ def plot_IV(filepath,
         file_index = np.where(files_generated == filepath.name)
         offsets = np.genfromtxt(offset_location, delimiter="\t")
         offset = offsets[file_index].flatten()  
-    I = data[interval,0]
+    I = data[interval,0] * 1e-6 / units[1]
     # subtract offset
     Vs = data[interval,1:] - np.nan_to_num(offset)
     
-    Vs = Vs[:,which_lines]
+    Vs = Vs[:,which_lines] * 1e-3 / units[0]
 
     if Vs.shape[1]>1:
         label = np.array(label)[which_lines]
@@ -1724,8 +1763,8 @@ def plot_IV(filepath,
     plt.grid(which='minor', alpha=0.1)
     if legend:
         ax.legend()
-    ax.set_xlabel(print_name_value_unit("V", unit=r"\milli\volt"))
-    ax.set_ylabel(print_name_value_unit("I", "bias", unit=r"\micro\ampere"))
+    ax.set_xlabel(print_name_value_unit("V", unit=num_2_si_factor(units[0])+r"\volt"))
+    ax.set_ylabel(print_name_value_unit("I", "bias", unit=num_2_si_factor(units[1])+r"\ampere"))
     
     if xlim is not None:
         ax.set_xlim(xlim)

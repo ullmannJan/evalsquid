@@ -190,9 +190,9 @@ def plot_IcH(I_coils, I_crits,
     
     ax.plot(I_coil*coil_factor/units[0], I_crit*crit_factor/units[1], **plot_params)
     if coil_factor == 1:
-        plt.xlabel(print_name_value_unit("I", "coil", unit=num_2_si_factor(units[0])+r"\ampere"))
+        ax.set_xlabel(print_name_value_unit("I", "coil", unit=num_2_si_factor(units[0])+r"\ampere"))
     else:
-        plt.xlabel(print_name_value_unit("B", unit=num_2_si_factor(units[0])+r"\tesla"))
+        ax.set_xlabel(print_name_value_unit("B", unit=num_2_si_factor(units[0])+r"\tesla"))
     if second_coil_factor is not None:
         f = lambda x: x/coil_factor*second_coil_factor*units[0]
         g = lambda x: x/coil_factor/second_coil_factor*units[0]
@@ -533,7 +533,7 @@ def plot_V_phi(I_coils, V_s, I_var,
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
 
-    plt.plot(I_coils[:,which_lines]/units[0]*coil_factor,
+    ax.plot(I_coils[:,which_lines]/units[0]*coil_factor,
              V_s[:,which_lines]/units[1], 
              label=[ rf"\num[round-mode=places, round-precision=1]{{{x}}}" for x in I_var[which_lines]/units[2]],
              **plot_params)
@@ -543,22 +543,22 @@ def plot_V_phi(I_coils, V_s, I_var,
             plt.axvline(I_coils[m,i]*units[0], linestyle="--")
     
     if coil_factor == 1:
-        plt.xlabel(r"$I_{\text{coil}}$ " + print_unit(fr"{num_2_si_factor(units[0])} \ampere"))
+        ax.set_xlabel(r"$I_{\text{coil}}$ " + print_unit(fr"{num_2_si_factor(units[0])} \ampere"))
     else:
-        plt.xlabel(r"$B$ " + print_unit(fr"{num_2_si_factor(units[0])}  \tesla"))
+        ax.set_xlabel(r"$B$ " + print_unit(fr"{num_2_si_factor(units[0])}  \tesla"))
     if second_coil_factor is not None:
         f = lambda x: x/coil_factor*second_coil_factor*units[0]
         g = lambda x: x/coil_factor/second_coil_factor/units[0]
         ax2 = ax.secondary_xaxis("top", functions=(f,g), zorder=1)
-        ax2.set_xlabel(print_name_value_unit("\phi", "a"), va='bottom')
+        ax2.set_xlabel(print_name_value_unit("\phi", "a", unit=r"\Phizero"), va='bottom')
         ax.tick_params(top=False, which='both')
         ax2.tick_params(axis="x", direction='in', which='both')
 
-    plt.ylabel("$V$ " + print_unit(fr"{num_2_si_factor(units[1])} \volt"))
-    plt.grid(which='major', alpha=0.5)
-    plt.grid(which='minor', alpha=0.1)
-    plt.legend(loc='center left', 
-               bbox_to_anchor=(1, 0.5), title=r"$I_{\text{term}}$" + print_unit(fr"{num_2_si_factor(units[2])} \ampere"))
+    ax.set_ylabel("$V$ " + print_unit(fr"{num_2_si_factor(units[1])} \volt"))
+    ax.grid(which='major', alpha=0.5)
+    ax.grid(which='minor', alpha=0.1)
+    ax.legend(loc='center left', 
+               bbox_to_anchor=(1, 0.5), title=print_name_value_unit("I", "term", unit=fr"{num_2_si_factor(units[2])} \ampere"))
     plot_env(show=show, 
              close=close, 
              tight_layout=tight_layout, 
@@ -951,6 +951,7 @@ def plot_IV(data,
     **plot_params
         other options for plotting.plot_env()
     """
+    
     V = data[:,::2] - offset
     I = data[:,1::2]
     if ax is None:
