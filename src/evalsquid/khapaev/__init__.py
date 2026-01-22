@@ -6,6 +6,8 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.patches import Polygon, Circle, Ellipse
+from matplotlib.path import Path as PlotPath
+from matplotlib.patches import PathPatch
 from re import search
 from pathlib import Path
 from typing import Union
@@ -13,6 +15,9 @@ from itertools import product
 import glob
 from datetime import datetime
 import re
+from shapely.geometry import Polygon as SPolygon, Point, LinearRing
+from shapely.ops import unary_union
+from shapely import affinity
 
 from .plotting import plot_env
 from .strings import print_name_value_unit, num_2_si_factor, tex_, print_unit
@@ -60,7 +65,7 @@ def extract_A_eff (data_path, var_param_file='var_param.txt', data_file='Simulat
         df['no_of_fluxoids'][i] = float(search(r'Fluxoids in holes: *([-+]?\d+\.?\d*)', open(data_path/d_file).read()).group(1))
 
     df['A_eff'] = df.no_of_fluxoids / df.bn
-    units['A_eff'] = '\micro \meter \squared'
+    units['A_eff'] = r'\micro \meter \squared'
 
     return df, units
 
@@ -191,6 +196,10 @@ def load_setup_file(file_name:str|Path) -> dict:
         cond_lines = [re.split(r'\s+', line.strip())[1:] for line in lines if line.strip().startswith('cond')]
         if cond_lines:
             output["cond"] = np.array(cond_lines).astype(float)
+        
+        hc_lines = [re.split(r'\s+', line.strip())[1:] for line in lines if line.strip().startswith('hc')]
+        if hc_lines:
+            output["hc"] = np.array(hc_lines).astype(float)
             
         # get line that contains ah
         keywords = ["ah", "ahb", "bn", "lmbd", "grds", "avg", "ms", "tol"]
@@ -251,41 +260,125 @@ def extract_structure(ell_list, **kwargs):
     
     return polygons, holes
 
-def plot_structures(polygons, holes, ax=None, unit:float=1, shift=[0, 0], 
+
+def plot_structures(polygons, holes, ax=None, unit:float=1, shift=(0, 0),
                     facecolor_hole='none',
                     angle=0,
-                    mirror=False,
-                    alpha_hole=1, **kwargs):
-    """Plot the structures and holes
+                    mirror_x=False,
+                    mirror_y=False,
+                    alpha_hole=1,
+                    union_resolution: int = 64,
+                    draw_hole_edges: bool = False,
+                    hole_edgecolor=None,
+                    hole_linewidth=None,
+                    hole_linestyle='-',
+                    **kwargs):
+    """Plot merged structures with holes subtracted using shapely only."""
+    if ax is None:
+        _, ax = plt.subplots()
 
-    Args:
-        polygons (_type_): output of extract_structure
-        holes (_type_): output of extract_structure
-        ax (_type_, optional): matplotlib.Axis. Defaults to None.
-        unit (float, optional): scale_factor. Defaults to 1.
-        angle (float, optional): rotation angle in degrees. Defaults to 0.
-        shift (list, optional): shifting vector. Defaults to [0, 0].
-        facecolor_hole (_type_, optional): face color of the whole. Defaults to 'none'.
-    """
-    
-    shift = np.array(shift)
-    
-    if ax is not None:
-        for polygon in polygons:
-            scaled_polygon = np.array(polygon)/unit-shift
-            scaled_polygon[:,1] *= np.cos(np.deg2rad(angle))
-            if mirror:
-                scaled_polygon[:,0] *= -1
-            ax.add_patch(Polygon(scaled_polygon, closed=True, **kwargs))
-        
-        kwargs.pop("facecolor", None)
-        for hole in holes:
-            # ax.add_patch(Circle(hole[:2]/unit-shift, hole[2]/unit, facecolor=facecolor_hole, **kwargs))
-            ax.add_patch(Ellipse((hole[:2]/unit-shift)*-1 if mirror else hole[:2]/unit-shift, 
-                                2*hole[2]/unit, 
-                                2*hole[2]/unit*np.cos(np.deg2rad(angle)),
-                                facecolor=facecolor_hole, **kwargs))
-            
+    shift = np.array(shift, dtype=float)
+    cos_ang = np.cos(np.deg2rad(angle))
+
+    # Build shapely polygons
+    s_polys = []
+    for poly in polygons:
+        arr = np.array(poly, dtype=float)/unit - shift
+        arr[:,1] *= cos_ang
+        if mirror_x:
+            arr[:,0] *= -1
+        if mirror_y:
+            arr[:,1] *= -1
+        if len(arr) >= 3:
+            sp = SPolygon(arr)
+            if sp.is_valid and not sp.is_empty:
+                s_polys.append(sp)
+    if not s_polys:
+        return ax
+
+    merged = unary_union(s_polys)
+
+    # Subtract holes
+    if holes is not None and len(holes):
+        for cx, cy, r, *extra in holes:
+            cx, cy = np.array([cx, cy])/unit - shift
+            cy *= cos_ang
+            if mirror_x:
+                cx *= -1
+            if mirror_y:
+                cy *= -1
+            rx = r/unit
+            ry = r/unit * cos_ang
+            base = Point(cx, cy).buffer(1.0, resolution=union_resolution)
+            ellipse = affinity.scale(base, rx, ry)
+            merged = merged.difference(ellipse)
+
+    def polygon_to_oriented_path(spoly: SPolygon):
+        verts = []
+        codes = []
+        # Ensure exterior CCW and interiors opposite (Matplotlib uses nonzero fill rule)
+        exterior_coords = list(spoly.exterior.coords)
+        exterior_ring = LinearRing(exterior_coords)
+        exterior_ccw = exterior_ring.is_ccw
+
+        def add_ring(ring_coords, is_hole=False):
+            ring_list = list(ring_coords)
+            if ring_list[0] != ring_list[-1]:
+                ring_list.append(ring_list[0])
+            ring_ring = LinearRing(ring_list)
+            ring_ccw = ring_ring.is_ccw
+            # For nonzero fill rule holes must have opposite orientation to exterior
+            if is_hole and (ring_ccw == exterior_ccw):
+                ring_list.reverse()
+            verts.extend(ring_list)
+            codes.extend([PlotPath.MOVETO] + [PlotPath.LINETO]*(len(ring_list)-2) + [PlotPath.CLOSEPOLY])
+
+        add_ring(exterior_coords, is_hole=False)
+        for interior in spoly.interiors:
+            add_ring(interior.coords, is_hole=True)
+
+        return PlotPath(np.asarray(verts), codes)
+
+    def draw_geom(g):
+        if g.geom_type == "Polygon":
+            path = polygon_to_oriented_path(g)
+            patch = PathPatch(
+                path,
+                facecolor=kwargs.get('facecolor', 'none'),
+                edgecolor=kwargs.get('edgecolor', 'k'),
+                linewidth=kwargs.get('linewidth', 1),
+                linestyle=kwargs.get('linestyle', '-'),
+                antialiased=True,
+                alpha=kwargs.get('alpha', 1)
+            )
+            ax.add_patch(patch)
+
+            if draw_hole_edges and len(g.interiors):
+                hec = hole_edgecolor if hole_edgecolor is not None else kwargs.get('edgecolor', 'k')
+                hlw = hole_linewidth if hole_linewidth is not None else kwargs.get('linewidth', 1)
+                for interior in g.interiors:
+                    ring = list(interior.coords)
+                    if ring[0] != ring[-1]:
+                        ring.append(ring[0])
+                    ring = np.array(ring)
+                    hole_path = PlotPath(ring, [PlotPath.MOVETO] + [PlotPath.LINETO]*(len(ring)-2) + [PlotPath.CLOSEPOLY])
+                    ax.add_patch(PathPatch(
+                        hole_path,
+                        facecolor=facecolor_hole,
+                        edgecolor=hec,
+                        linewidth=hlw,
+                        linestyle=hole_linestyle,
+                        alpha=alpha_hole,
+                        fill=False
+                    ))
+        elif g.geom_type == "MultiPolygon":
+            for part in g.geoms:
+                draw_geom(part)
+
+    draw_geom(merged)
+    return ax
+
+
 def plot_H_field(x, y, z, ax=None, units=(1e-6,1e-6,1), 
                  show=False, close=True, tight_layout=False, save_loc=None,
                  transform_axis=(0, 0, 1, 1),
@@ -706,17 +799,18 @@ def combine_ells(*ells_list):
             output.append(ell)
     return output
 
-def create_config_file(file_path:str|Path, 
-                        cond:list[list], 
-                        pointinpatch:list[list], 
-                        pointinhole:list[list], 
+def create_config_file(file_path:str|Path,
+                        cond:list[list],
+                        pointinpatch:list[list],
+                        pointinhole:list[list],
                         ells:list[list],
-                        pb = 0, nc = 1, 
-                        ah = .005, ahb = 0.005, 
-                        tol = 2e-7, 
-                        lmbd = .1, bn = 0 , grds = 1, 
-                        avg = "on",   
-                        ms = None,
+                        pb = 0, nc = 1,
+                        ah = .005, ahb = 0.005,
+                        tol = 2e-7,
+                        lmbd = .1, bn = 0 , grds = 1,
+                        avg = "on",
+                        ms:dict[list[float]] = None,
+                        patch:list[list]=[],
                         hc:list[list[int]]=[],
                         usetriangle = True,):
     """Create a config file for khapaev simulations
@@ -736,13 +830,12 @@ def create_config_file(file_path:str|Path,
         bn (int, optional): external magnetic field (depends on problem type). Defaults to 0.
         grds (int, optional): unit conversion factor. Defaults to 1.
         avg (str, optional): whether to average over layers. Defaults to "on".
-        ms (_type_, optional): _description_. Defaults to None.
+        ms (_type_, optional): Dictionary with the conductors as keys and lists of layer heights as elements. Defaults to None.
         hc (list[list[int]], optional): _description_. Defaults to [].
         usetriangle (bool, optional): efficient triangle calculation for mesh. Defaults to True.
     """
-
     Path(file_path).parent.mkdir(parents=True, exist_ok=True)
-    
+
     with open(file_path, "w") as file:
         lines = [f"REM {datetime.now()}\n"]
         lines.append(f"nc = {nc}")
@@ -765,13 +858,19 @@ def create_config_file(file_path:str|Path,
         for con in cond:
             string = '\t'.join((map(str, con)))
             lines.append(f"cond\t{string}")
+        for pat in patch:
+            string = '\t'.join((map(str, pat)))
+            lines.append(f"patch\t{string}")
         for h in hc:
             string = '\t'.join((map(str, h)))
             lines.append(f"hc\t{string}")
         if ms is not None:
-            lines.append(f"ms\t{ms}")
+            if avg == "on":
+                raise "avg = on, not compatible with ms command"
+            for key, values in ms.items():
+                lines.append(f"ms\t{key}\t{values}")
         lines.append("\n")
         for line in ells:
             lines.append("\t".join(map(str, line)))
-        
+
         file.writelines(line + "\n" if line != "\n" else line for line in lines)

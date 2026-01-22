@@ -125,7 +125,8 @@ def print_name_value_unit(name="", sub=None,
                           value=None, 
                           unit=None, 
                           round_digits=None,
-                          add_tex=True, upright=True):
+                          add_tex=True, upright=True,
+                          add_brackets=True):
     """
     print variable with name, value and unit. 
     without value, unit will be displayed in []
@@ -153,7 +154,7 @@ def print_name_value_unit(name="", sub=None,
                                            add_tex=False, 
                                            round_digits=round_digits)
     elif unit is not None:
-        output += print_unit(unit, add_tex=False, add_gap=True)
+        output += print_unit(unit, add_tex=False, add_gap=True, add_brackets=add_brackets)
     if add_tex:
         output = r'$'+ output + r'$'
     return output
