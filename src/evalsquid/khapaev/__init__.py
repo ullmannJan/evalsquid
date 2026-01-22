@@ -19,8 +19,8 @@ from shapely.geometry import Polygon as SPolygon, Point, LinearRing
 from shapely.ops import unary_union
 from shapely import affinity
 
-from .plotting import plot_env
-from .strings import print_name_value_unit, num_2_si_factor, tex_, print_unit
+from evalsquid.plotting import plot_env
+from evalsquid.strings import print_name_value_unit, num_2_si_factor, tex_, print_unit
 
 
 def extract_A_eff (data_path, var_param_file='var_param.txt', data_file='Simulations_pb_3.txt'):

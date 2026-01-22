@@ -1,6 +1,6 @@
 import numpy as np
 from evalsquid.khapaev import create_config_file
-from evalsquid.khapaev.geometries import geometry_SOL_3line_bent_3cjj
+from evalsquid.khapaev.geometries.geometry_SOL_3line_bent_3cjj import geometry_SOL_3line_bent_3cjj
 
 def create_3cjj_squid_config(filename,
                              layers = 1,
