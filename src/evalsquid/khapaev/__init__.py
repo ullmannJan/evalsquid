@@ -218,7 +218,72 @@ def load_setup_file(file_name:str|Path) -> dict:
         # add the file content as string
         output["file_content"] = lines
 
-        return output
+        return load_setup(lines)
+
+
+def load_setup(lines:list[str]) -> dict:
+    """loads khapaev setup file and returns the data as dictionary
+
+    Args:
+        file_name (str|Path): path to setup file
+
+    Returns:
+        dict: dictionary with the data from the setup file
+    """
+
+    # get all lines that start will ell
+    ell_lines = [line.strip("\n").strip() for line in lines if line.strip().startswith('ell')]
+    # detect if split up by tab or space
+    if "\t" in ell_lines[0]:
+        ell_lines_split = [line.split("\t") for line in ell_lines]
+    else:
+        ell_lines_split = [line.split(" ") for line in ell_lines]
+        
+    ell_command = np.full((len(ell_lines), 8), np.nan)
+    for i, line in enumerate(ell_lines_split):
+        # remove first element of line (ell)
+        for j, val in enumerate(line[1:]):
+            # in case some of the values use different delimiters
+            if " " in val:
+                for k, v in enumerate(val.split(" ")):
+                    try:
+                        ell_command[i, j+k] = float(v)
+                    except ValueError:
+                        ell_command[i, j+k] = np.inf
+                break
+            try:
+                ell_command[i, j] = float(val)
+            except ValueError:
+                ell_command[i, j] = np.inf
+                
+    output = dict(ell=ell_command)
+        
+    cond_lines = [re.split(r'\s+', line.strip())[1:] for line in lines if line.strip().startswith('cond')]
+    if cond_lines:
+        output["cond"] = np.array(cond_lines).astype(float)
+    
+    hc_lines = [re.split(r'\s+', line.strip())[1:] for line in lines if line.strip().startswith('hc')]
+    if hc_lines:
+        output["hc"] = np.array(hc_lines).astype(float)
+        
+    # get line that contains ah
+    keywords = ["ah", "ahb", "bn", "lmbd", "grds", "avg", "ms", "tol"]
+    def read_keyword(keyword):
+        poss = [line.split("=")[-1].strip() for line in lines if line.strip().startswith(keyword)]
+        if poss:
+            # only turn to float if possible
+            if poss[-1].replace(".", "").isdigit():
+                return float(poss[-1])
+            return poss[-1]
+        return None
+    
+    for keyword in keywords:
+        output[keyword] = read_keyword(keyword)
+        
+    # add the file content as string
+    output["file_content"] = lines
+
+    return output
 
 def extract_structure(ell_list, **kwargs):
     structures = np.unique(ell_list[:,0])

@@ -47,7 +47,8 @@ def print_value_unit(value, unit=None, add_tex=True, round_digits=None):
         round to this number of decimal places
     """
     if round_digits is not None:
-        value = round(value, round_digits)
+        # value = round(value, round_digits)
+        value = f"{value:.{round_digits}f}"
     if unit is None:
         output = rf'\num{{{value}}}' 
     else:

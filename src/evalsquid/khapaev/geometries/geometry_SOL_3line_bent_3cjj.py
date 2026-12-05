@@ -7,7 +7,8 @@ def geometry_SOL_3line_bent_3cjj(conductor_index, dayem_um=0.04, Imod_um=0.1, sq
                                  height_um=2.5, width_um=5.0, linepos_2=-0.5, 
                                  linepos_4=1.5, top_trench=True, top_trench_special=True, 
                                  top_trench_thin_length_um=0.05, top_trench_thin_width_um=0.025, 
-                                 top_trench_thick_width_um=0.05, offset_x=0.0, offset_y=0.0):
+                                 top_trench_thick_width_um=0.05, offset_x=0.0, offset_y=0.0,
+                                 reduced_terminals=False):
     """
     Calculates the geometry for a SQUID-on-Lever in the 3-line design
     
@@ -47,6 +48,8 @@ def geometry_SOL_3line_bent_3cjj(conductor_index, dayem_um=0.04, Imod_um=0.1, sq
         X offset
     offset_y : float
         Y offset
+    reduced_terminals : bool
+        Whether to use reduced terminals
     
     Returns:
     --------
@@ -188,37 +191,41 @@ def geometry_SOL_3line_bent_3cjj(conductor_index, dayem_um=0.04, Imod_um=0.1, sq
     xterminal_MOD_r = (x10 + (x11 - x10) * .5) + width_um / 20
     yterminal_MOD_r = y2
     
+    x_reducedterminal = x2 * (d_tip - ybend_1) / (d_tip - y2)
+    
     ## Points, geometry and hole
-    P_2 = [x_2, y_2]  # left thin part up
-    P_1 = [x_1, y_1]  # left thick part down
-    P1 = [x1, y1]  # left thick part up
-    P2 = [x2, y2]  # left lower corner
-    Pterminal_GND_l = [xterminal_GND_l, yterminal_GND_l]
-    Pterminal_GND_r = [xterminal_GND_r, yterminal_GND_r]
-    P3 = [x3, y3]
-    Pbend1 = [xbend_1, ybend_1]
-    P4 = [x4, y4]
-    P4_arc = [x4_arc, y4_arc]
-    P5 = [x5, y5]
-    Pbend2 = [xbend_2, ybend_2]
-    P6 = [x6, y6]
-    P7 = [x7, y7]
-    Pbend3 = [xbend_3, ybend_3]
-    P8 = [x8, y8]
-    P8_arc = [x8_arc, y8_arc]
-    P9 = [x9, y9]
-    Pbend4 = [xbend_4, ybend_4]
-    P10 = [x10, y10]
-    Pterminal_MOD_l = [xterminal_MOD_l, yterminal_MOD_l]
-    Pterminal_MOD_r = [xterminal_MOD_r, yterminal_MOD_r]
-    P11 = [x11, y11]  # right lower corner
-    P12 = [x12, y12]  # right thick part up (peak cut off)
-    P13 = [x13, y13]  # right thick part down
-    P14 = [x14, y14]  # right thin part up
-    P15 = [x15, y15]  # right thin part down
-    P15_arc = [x15_arc, y15_arc]  # tip of bow at junction end
-    P16 = [x16, y16]  # left thin part down
-    P_tip = [0, d_tip]  # tip of the cantilever
+    P_2 = np.array([x_2, y_2])  # left thin part up
+    P_1 = np.array([x_1, y_1])  # left thick part down
+    P1 = np.array([x1, y1])  # left thick part up
+    P2 = np.array([x2, y2])  # left lower corner
+    Pterminal_GND_l = np.array([xterminal_GND_l, yterminal_GND_l])
+    Pterminal_GND_r = np.array([xterminal_GND_r, yterminal_GND_r])
+    P_reduced_corner = np.array([x_reducedterminal, ybend_1])
+    P3 = np.array([x3, y3])
+    Pbend1 = np.array([xbend_1, ybend_1])
+    P4 = np.array([x4, y4])
+    P4_arc = np.array([x4_arc, y4_arc])
+    P5 = np.array([x5, y5])
+    Pbend2 = np.array([xbend_2, ybend_2])
+    P6 = np.array([x6, y6])
+    P7 = np.array([x7, y7])
+    Pbend3 = np.array([xbend_3, ybend_3])
+    P8 = np.array([x8, y8])
+    P8_arc = np.array([x8_arc, y8_arc])
+    P9 = np.array([x9, y9])
+    Pbend4 = np.array([xbend_4, ybend_4])
+    P10 = np.array([x10, y10])
+    Pterminal_MOD_l = np.array([xterminal_MOD_l, yterminal_MOD_l])
+    Pterminal_MOD_r = np.array([xterminal_MOD_r, yterminal_MOD_r])
+    P11 = np.array([x11, y11])  # right lower corner
+    P12 = np.array([x12, y12])  # right thick part up (peak cut off)
+    P13 = np.array([x13, y13])  # right thick part down
+    P14 = np.array([x14, y14])  # right thin part up
+    P15 = np.array([x15, y15])  # right thin part down
+    P15_arc = np.array([x15_arc, y15_arc])  # tip of bow at junction end
+    P16 = np.array([x16, y16])  # left thin part down
+    P_reduced_corner_2 = np.array([-x_reducedterminal, ybend_1])
+    P_tip = np.array([0, d_tip])  # tip of the cantilever
     
     layout = KhapaevGeometry(conductor_index)
     
@@ -226,57 +233,71 @@ def geometry_SOL_3line_bent_3cjj(conductor_index, dayem_um=0.04, Imod_um=0.1, sq
     if top_trench:
         # in case not the full height of the thin part is needed
         if y_2 < tip_cut_off_height_um:
-            layout.addPoint(P_2)
+            layout.addPoint(P_2)  # Top left corner of thin trench section (near junction)
         if top_trench_thick_width_um != top_trench_thin_width_um:
             if y_1 < y1:
                 # add point for the lower left part of the thicker trench
-                layout.addPoint(P_1)
+                layout.addPoint(P_1)  # Transition point from thin to thick trench on left side
             else:
                 # in case the diagonals intersect before thick trench is completed
                 # intersection of two diagonal lines at x_abc
                 x_abc = (y_2 - d_tip - top_trench_thin_width_um / 2) / (height_um / width_um * 2 + 1)
-                layout.addPoint([x_abc, height_um / width_um * 2 * x_abc + d_tip])
-        layout.addPoint(P1)
+                layout.addPoint([x_abc, height_um / width_um * 2 * x_abc + d_tip])  # Diagonal intersection point (left side)
+        layout.addPoint(P1)  # Left edge of cantilever at peak cutoff height
     else:
-        layout.addPoint(P_tip)
+        layout.addPoint(P_tip)  # Tip of the cantilever (when no top trench)  # Tip of the cantilever (when no top trench)
     
-    layout.addPoint(P2)
-    layout.addPoint(Pterminal_GND_l)
-    layout.addPoint(Pterminal_GND_r)
-    layout.addPoint(P3)
-    layout.addPoint(Pbend1)
-    layout.addBow(P4, P4_arc)
-    layout.addPoint(P5)
-    layout.addPoint(Pbend2)
-    layout.addPoint(P6)
-    layout.addPoint(P7)
+    if reduced_terminals:
+        layout.addPoint(P_reduced_corner)  # Reduced terminal corner point
+        layout.addPoint(P_reduced_corner + (P2 - P_reduced_corner)*0.5)  # Reduced terminal corner point
+        layout.addPoint(P3 + (Pbend1 - P3)*0.5)  # Reduced terminal corner point
+    else:
+        layout.addPoint(P2)  # Bottom left corner of cantilever
+        layout.addPoint(Pterminal_GND_l)  # Left edge of GND terminal (bottom)
+        layout.addPoint(Pterminal_GND_r)  # Right edge of GND terminal (bottom)
+        layout.addPoint(P3)  # Entry point to first (left) trench from bottom
+    layout.addPoint(Pbend1)  # Bend point where left trench changes angle (outer edge)
+    layout.addBow(P4, P4_arc)  # Curved section around left Dayem bridge (outer edge)
+    layout.addPoint(P5)  # End of curved section around left Dayem bridge (inner edge)
+    layout.addPoint(Pbend2)  # Bend point where left trench changes angle (inner edge)
+    if reduced_terminals:
+        layout.addPoint(Pbend2 + (P6 - Pbend2)*0.5)  # Reduced terminal corner point
+        layout.addPoint(P7 + (Pbend3 - P7)*0.5)  # Reduced terminal corner point
+    else:
+        layout.addPoint(P6)  # Exit point from first (left) trench to bottom
+        layout.addPoint(P7)  # Entry point to second (right) trench from bottom
     if xbend_3 > 0:
-        layout.addPoint(Pbend3)
-    layout.addBow(P8, P8_arc)
-    layout.addPoint(P9)
+        layout.addPoint(Pbend3)  # Bend point where right trench changes angle (inner edge)
+    layout.addBow(P8, P8_arc)  # Curved section around right Dayem bridge (inner edge)
+    layout.addPoint(P9)  # End of curved section around right Dayem bridge (outer edge)
     if xbend_4 > 0:
-        layout.addPoint(Pbend4)
-    layout.addPoint(P10)
-    layout.addPoint(Pterminal_MOD_l)
-    layout.addPoint(Pterminal_MOD_r)
-    layout.addPoint(P11)
+        layout.addPoint(Pbend4)  # Bend point where right trench changes angle (outer edge)
+    if reduced_terminals:
+        layout.addPoint(Pbend4 + (P10 - Pbend4)*0.5)
+        layout.addPoint(P11 + (P_reduced_corner_2-P11)*0.5)
+        layout.addPoint(P_reduced_corner_2)
+    else:
+        layout.addPoint(P10)  # Exit point from second (right) trench to bottom
+        layout.addPoint(Pterminal_MOD_l)  # Left edge of MOD terminal (bottom)
+        layout.addPoint(Pterminal_MOD_r)  # Right edge of MOD terminal (bottom)
+        layout.addPoint(P11)  # Bottom right corner of cantilever  # Bottom right corner of cantilever
     
     # if we want the third cjj
     if top_trench:
-        layout.addPoint(P12)
+        layout.addPoint(P12)  # Right edge of cantilever at peak cutoff height
         if top_trench_thick_width_um != top_trench_thin_width_um:
             if y13 < y12:
                 # add point for the lower right part of the thicker trench
-                layout.addPoint(P13)
+                layout.addPoint(P13)  # Transition point from thick to thin trench on right side
             else:
                 # in case the diagonals intersect before thick trench is completed
                 # intersection of two diagonal lines at x_abc
                 x_abc = -(y_2 - d_tip - top_trench_thin_width_um / 2) / (height_um / width_um * 2 + 1)
-                layout.addPoint([x_abc, -height_um / width_um * 2 * x_abc + d_tip])
+                layout.addPoint([x_abc, -height_um / width_um * 2 * x_abc + d_tip])  # Diagonal intersection point (right side)
         if y14 < tip_cut_off_height_um:
-            layout.addPoint(P14)
-        layout.addBow(P15, P15_arc)
-        layout.addPoint(P16)
+            layout.addPoint(P14)  # Top right corner of thin trench section (near junction)
+        layout.addBow(P15, P15_arc)  # Curved section at top (around third junction at tip)
+        layout.addPoint(P16)  # Top left corner of thin trench section (completing the loop)
     
     layout.calcGeometry([offset_x, offset_y])
     

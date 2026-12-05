@@ -9,10 +9,13 @@ def create_3cjj_squid_config(filename,
                              squid_offset_y = 0.0,
                              ah = .002,
                              ahb = .002,
-                             lmbd = 100,
+                             lmbd = .100,
                              pb = 3,
+                             avg = "off",
                              bn = 0,
-                             terminal_flag=[], **kwargs):
+                             terminal_flag=[], 
+                             reduced_terminals=False,
+                             **kwargs):
     """
     Create a complete simulation file for Khapaev simulations.
     
@@ -45,7 +48,7 @@ def create_3cjj_squid_config(filename,
                        ah=ah,
                        lmbd=lmbd,
                        bn=bn,
-                       avg="off",
+                       avg=avg,
                        ms={n: np.linspace(0,1,layers,endpoint=True)[n] if layers != 1 else 0.5 for n in range(layers)},
                        pointinpatch=[[n, 0, squid_offset_x, squid_offset_y - squid_diameter_um*0.6] for n in range(layers)],
                        pointinhole=[[n, n+1, squid_offset_x, squid_offset_y] for n in range(layers)],
@@ -53,13 +56,16 @@ def create_3cjj_squid_config(filename,
     
     # For each layer, create geometry and holes and write to file
     for n in range(layers):
-        geometry, holes = geometry_SOL_3line_bent_3cjj(n, sq_diameter_um=squid_diameter_um)
+        geometry, holes = geometry_SOL_3line_bent_3cjj(n, sq_diameter_um=squid_diameter_um,
+                                                       reduced_terminals=reduced_terminals,)
         
         write_geometry(filename=filename, geometry=geometry, hole_edges=holes, 
-                        terminal_flag=terminal_flag)
+                        terminal_flag=terminal_flag,
+                        hole_number_offset=n)
         
 
-def write_geometry(filename, geometry, hole_edges, terminal_flag):
+def write_geometry(filename, geometry, hole_edges, terminal_flag,
+                   hole_number_offset=0):
     """
     Write geometry and hole edges to a file in Khapaev format.
     
@@ -73,6 +79,8 @@ def write_geometry(filename, geometry, hole_edges, terminal_flag):
         Hole edges array
     terminal_flag : list or array-like
         Indices of geometry edges that should be terminals
+    hole_number_offset : int, optional
+        Offset to add to hole numbering (default is 0)
     """
     
     # Open file to append geometry
@@ -155,7 +163,7 @@ def write_geometry(filename, geometry, hole_edges, terminal_flag):
                 temp_formatspec = formatspec_circ
             
             # Write to file
-            formatted_line = (temp_formatspec + formatspec_holes + str(hole_counter) + end_line_formatspec).format(
+            formatted_line = (temp_formatspec + formatspec_holes + str(hole_counter+hole_number_offset) + end_line_formatspec).format(
                 int(hole_edges[k, 0]), int(hole_edges[k, 1]),
                 *hole_edges[k, 2:]
             )
