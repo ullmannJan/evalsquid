@@ -165,9 +165,6 @@ def load_setup_file(file_name:str|Path) -> dict:
         dict: dictionary with the data from the setup file
     """
     with open(file_name, "r") as file:
-<<<<<<< HEAD
-        lines = file.readlines() 
-=======
         lines = file.readlines()
         # get all lines that start will ell
         ell_lines = [line.strip("\n").strip() for line in lines if line.strip().startswith('ell')]
@@ -220,7 +217,6 @@ def load_setup_file(file_name:str|Path) -> dict:
             
         # add the file content as string
         output["file_content"] = lines
->>>>>>> 974f0842aad641ba5310071848047cb82bea789f
 
         return load_setup(lines)
 
@@ -935,11 +931,7 @@ def create_config_file(file_path:str|Path,
             lines.append(f"hc\t{string}")
         if ms is not None:
             if avg == "on":
-<<<<<<< HEAD
-                print("avg = on, not compatible with ms command")
-=======
                 raise "avg = on, not compatible with ms command"
->>>>>>> 974f0842aad641ba5310071848047cb82bea789f
             for key, values in ms.items():
                 lines.append(f"ms\t{key}\t{values}")
         lines.append("\n")
