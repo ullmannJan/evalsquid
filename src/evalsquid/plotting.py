@@ -12,11 +12,15 @@ shift_legend_entries(legend, x_shift, y_shift)
 change_legend_entry(legend, text, index=0)
     change the label of a legend entry
 """
-
+import matplotlib
 import matplotlib.pyplot as plt
 import matplotlib.text as mtext
 from pathlib import Path
 import numpy as np
+
+special_orange = '#ff7c68'#ff9e75'
+special_purple = '#7C68FF'#837aff'
+special_green = '#14c2a5' #'#68ff7c'
 
 def plot_env(show=False, 
              close=True, 
@@ -202,3 +206,9 @@ class LegendTitle(object):
         title = mtext.Text(x0, y0,  orig_handle, usetex=True, **self.text_props)
         handlebox.add_artist(title)
         return title
+
+def change_rc_file(file_name:str):
+
+    rc_path = Path(matplotlib.get_configdir()) / file_name
+    matplotlib.rc_file(rc_path)
+    return rc_path

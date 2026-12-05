@@ -580,7 +580,7 @@ def transform_to_dashed(coords:np.ndarray,
     
     return x_dash, y_dash, z_dash
 
-def simulation_file_to_h5(h5_file:Path, file_path:str, position_unit=1e-6, **kwargs):
+def simulation_file_to_h5(h5_file:Path, file_path:str, position_unit=1e-6):
     """Read files created by simulations of magnetic fields including meta_data
     
     h5_file (Path): path to the h5 file
